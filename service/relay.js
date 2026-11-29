@@ -90,7 +90,7 @@ var PROXY_MAX = 16 * 1024 * 1024;
 
 var hlsAgent = new https.Agent({ keepAlive: true, ca: INIT7_CA });
 var hlsCache = {}; // URL -> { waiters } while loading, then { body, finalUrl } until the TTL ends
-var RELAY_VERSION = '0.1.10';
+var RELAY_VERSION = '0.1.11';
 var stats = { started: Date.now(), version: RELAY_VERSION, node: process.version, clients: 0, requests: 0, packets: 0, bytes: 0, dropped: 0, lastError: null };
 
 // Debug log, readable at /log (also from the LAN on DEBUG_PORT while the TV port is being debugged).
@@ -601,6 +601,12 @@ function errText(e) {
   return (e && (e.code ? e.code + ': ' : '') + (e.message || e)) || String(e);
 }
 
+// Init7's segment caches (*.cache.tv.init7.net) answer plain HTTP as well (checked 2026-11-29), which spares
+// the TV's slow TLS. Access is by IP address anyway and the content is public TV.
+function plainSegmentUrl(url) {
+  return /^https:\/\/[a-z0-9-]+\.cache\.tv\.init7\.net\//i.test(url || '') ? 'http://' + url.slice(8) : url;
+}
+
 function fetchBuffer(url, maxBytes, cb, redirects, allowHttp) {
   fetchBufferOnce(url, maxBytes, function (err, body, finalUrl, info) {
     if (err && !tlsUnverified && /^https:/.test(url) && CERT_ERRORS.test(errText(err))) {
@@ -626,7 +632,7 @@ function fetchBufferOnce(url, maxBytes, cb, redirects, allowHttp) {
     cb(err, body, url, info);
   }
   if (!allowedInit7Url(url, allowHttp)) return finish(new Error('host not allowed'));
-  var opts = urlLib.parse(url);
+  var opts = urlLib.parse(plainSegmentUrl(url));
   var lib = opts.protocol === 'http:' ? http : https;
   if (lib === https) {
     if (tlsUnverified) {
@@ -718,6 +724,10 @@ function serveM3u8(req, res) {
         var line = raw.replace(/\r$/, '');
         if (!line || line[0] === '#') return line;
         var abs = urlLib.resolve(finalUrl, line.trim());
+        // Segments from Init7's caches are also served over plain HTTP: the player fetches those itself.
+        // (Through the relay's TLS, Node 4 on the TV managed only ~1 MB/s, too slow for a 9 Mbit/s channel.)
+        var plain = plainSegmentUrl(abs);
+        if (plain !== abs) return plain;
         return 'http://127.0.0.1:' + PORT + '/seg?url=' + encodeURIComponent(abs);
       })
       .join('\n');
@@ -738,16 +748,19 @@ function serveSegment(req, res) {
   var t0 = Date.now();
   var name = url.split('/').pop();
   var attempt = function (insecureRetry) {
-    var opts = urlLib.parse(url);
-    if (tlsUnverified) {
-      opts.agent = insecureAgent;
-      opts.rejectUnauthorized = false;
-    } else {
-      opts.agent = hlsAgent;
-      opts.ca = INIT7_CA;
+    var opts = urlLib.parse(plainSegmentUrl(url));
+    var lib = opts.protocol === 'http:' ? http : https;
+    if (lib === https) {
+      if (tlsUnverified) {
+        opts.agent = insecureAgent;
+        opts.rejectUnauthorized = false;
+      } else {
+        opts.agent = hlsAgent;
+        opts.ca = INIT7_CA;
+      }
+      opts.servername = opts.hostname;
     }
-    opts.servername = opts.hostname;
-    var up = https.get(opts, function (r) {
+    var up = lib.get(opts, function (r) {
       if (r.statusCode !== 200) {
         r.resume();
         log('seg ' + name + ' HTTP ' + r.statusCode);
