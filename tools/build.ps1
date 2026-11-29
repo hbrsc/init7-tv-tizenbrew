@@ -80,6 +80,8 @@ New-Item -ItemType Directory -Force (Join-Path $out 'css') | Out-Null
 [IO.File]::WriteAllText((Join-Path $out 'app.js'), $sb.ToString(), $utf8)
 Copy-Item (Join-Path $src 'css\app.css') (Join-Path $out 'css\app.css') -Force
 $html = [IO.File]::ReadAllText((Join-Path $src 'index.html'), $utf8)
-$html = $html.Replace('src="app.js"', "src=`"app.js?v=$($pkg.version)`"").Replace('href="css/app.css"', "href=`"css/app.css?v=$($pkg.version)`"")
+# No dots in the query: TizenBrew derives the Content-Type from the text after the last "." of the URL.
+$v = $pkg.version.Replace(".", "-")
+$html = $html.Replace('src="app.js"', "src=`"app.js?v=$v`"").Replace('href="css/app.css"', "href=`"css/app.css?v=$v`"")
 [IO.File]::WriteAllText((Join-Path $out 'index.html'), $html, $utf8)
 Write-Host "Built app/ ($($order.Count) modules: $([string]::Join(', ', $order)))"

@@ -1,7 +1,7 @@
-// TV for Init7 (TizenBrew) 0.1.5 - built by tools/build.ps1 from src/js. Do not edit.
+// TV for Init7 (TizenBrew) 0.1.6 - built by tools/build.ps1 from src/js. Do not edit.
 (function () {
 'use strict';
-var __APP_VERSION__ = '0.1.5';
+var __APP_VERSION__ = '0.1.6';
 var __m = {};
 // ---- polyfills.js ----
 __m['polyfills'] = (function () {
@@ -1079,7 +1079,7 @@ setInterval(() => {
     stuckTicks = 0;
   } else if (clockWorks && !video.paused && ++stuckTicks >= 4) {
     scheduleRetry('stalled');
-  } else if (!clockWorks && waitingSince && Date.now() - waitingSince > 12000) {
+  } else if (!clockWorks && waitingSince && Date.now() - waitingSince > 20000) {
     waitingSince = 0;
     scheduleRetry('stalled (waiting)');
   }

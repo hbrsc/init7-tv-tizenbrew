@@ -248,7 +248,7 @@ setInterval(() => {
     stuckTicks = 0;
   } else if (clockWorks && !video.paused && ++stuckTicks >= 4) {
     scheduleRetry('stalled');
-  } else if (!clockWorks && waitingSince && Date.now() - waitingSince > 12000) {
+  } else if (!clockWorks && waitingSince && Date.now() - waitingSince > 20000) {
     waitingSince = 0;
     scheduleRetry('stalled (waiting)');
   }
