@@ -5,6 +5,7 @@
 import { actions } from './actions.js';
 import { streamId } from './channels.js';
 import { relay } from './relay.js';
+import { RELAY_BASE } from './config.js';
 import { settings } from './settings.js';
 import { cachedTrackInfo, fetchTrackInfo, labelText, matchesPlayer, trackLabel } from './tracks.js';
 import { isRealLanguage } from './util.js';
@@ -72,11 +73,15 @@ function load() {
     attach(ch.hls, 'application/vnd.apple.mpegurl');
     return;
   }
+  // Default track of an HLS channel via the relay: native HLS with the relay as TLS proxy (/m3u8). After
+  // two failed starts, fall back to the relay joining the segments into one stream (/hls).
+  const nativeHls = viaHls && !filtered && retries < 2;
   attach(null);
   relay.ready().then(
     () => {
       if (channel !== ch) return;
-      attach(viaHls ? relay.hlsUrl(ch.hls, want) : relay.url(streamId(ch), pid), 'video/mp2t');
+      if (nativeHls) attach(relay.m3u8Url(ch.hls), 'application/vnd.apple.mpegurl');
+      else attach(viaHls ? relay.hlsUrl(ch.hls, want) : relay.url(streamId(ch), pid), 'video/mp2t');
     },
     (e) => {
       console.warn('[init7tv] ' + e.message);
@@ -270,3 +275,21 @@ export const player = {
     return Object.assign({}, audioInfo(), { text: labelText(audioInfo().label) });
   },
 };
+
+// Debug: player events to the relay log (readable from the LAN at http://<tv-ip>:8078/log).
+function report(what) {
+  if (!relay.available()) return;
+  const err = video.error ? ' err=' + video.error.code + (video.error.message ? ':' + video.error.message : '') : '';
+  const buf = video.buffered && video.buffered.length ? video.buffered.end(video.buffered.length - 1).toFixed(1) : '-';
+  const msg =
+    what + ' ch=' + (channel ? channel.num + ' ' + channel.name : '-') + ' t=' + (video.currentTime || 0).toFixed(1) +
+    ' buf=' + buf + ' rs=' + video.readyState + ' ns=' + video.networkState + err +
+    ' src=' + String(video.currentSrc || '').slice(0, 80);
+  fetch(RELAY_BASE + '/clientlog?m=' + encodeURIComponent(msg)).catch(() => {});
+}
+['loadstart', 'loadedmetadata', 'playing', 'waiting', 'stalled', 'suspend', 'error', 'ended', 'pause', 'emptied', 'abort'].forEach(
+  (ev) => video.addEventListener(ev, () => report(ev), true),
+);
+setInterval(() => {
+  if (channel && !document.hidden) report('tick');
+}, 5000);

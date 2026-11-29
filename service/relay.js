@@ -90,8 +90,24 @@ var PROXY_MAX = 16 * 1024 * 1024;
 
 var hlsAgent = new https.Agent({ keepAlive: true, ca: INIT7_CA });
 var hlsCache = {}; // URL -> { waiters } while loading, then { body, finalUrl } until the TTL ends
-var RELAY_VERSION = '0.1.2';
+var RELAY_VERSION = '0.1.3';
 var stats = { started: Date.now(), version: RELAY_VERSION, node: process.version, clients: 0, requests: 0, packets: 0, bytes: 0, dropped: 0, lastError: null };
+
+// Debug log, readable at /log (also from the LAN on DEBUG_PORT while the TV port is being debugged).
+var logs = [];
+function log(msg) {
+  var d = new Date();
+  logs.push(d.toTimeString().slice(0, 8) + '.' + ('00' + d.getMilliseconds()).slice(-3) + ' ' + msg);
+  if (logs.length > 400) logs.shift();
+}
+// An exception in a callback would otherwise kill TizenBrew's whole service (and with it this relay).
+if (!process.__init7RelayGuard) {
+  process.__init7RelayGuard = true;
+  process.on('uncaughtException', function (e) {
+    stats.lastError = 'uncaught: ' + (e && e.stack ? e.stack : e);
+    log('UNCAUGHT ' + (e && e.stack ? e.stack : e));
+  });
+}
 var feeds = {}; // '<group>:<port>' -> feed
 
 // ---------------------------------------------------------------- Buffer helpers (Node 4 safe)
@@ -524,7 +540,10 @@ function serveUdp(target, req, res) {
   var recent = feed.buffer.chunks();
   if (recent.length) res.write(Buffer.concat(filter ? recent.map(filter) : recent));
   feed.clients.push(client);
-  req.on('close', close);
+  req.on('close', function () {
+    log('udp ' + group + ' client closed, feed packets so far ' + stats.packets);
+    close();
+  });
 }
 
 // ---------------------------------------------------------------- HTTPS fetch (HLS + API proxy)
@@ -559,7 +578,10 @@ function fetchBufferOnce(url, maxBytes, cb, redirects, allowHttp) {
   function finish(err, body, info) {
     if (done) return;
     done = true;
-    if (err) stats.lastFetchError = errText(err) + ' (' + url.slice(0, 80) + ')';
+    if (err) {
+      stats.lastFetchError = errText(err) + ' (' + url.slice(0, 80) + ')';
+      log('fetch error ' + stats.lastFetchError);
+    }
     cb(err, body, url, info);
   }
   if (!allowedInit7Url(url, allowHttp)) return finish(new Error('host not allowed'));
@@ -634,6 +656,91 @@ function fetchShared(url, maxBytes, ttl, cb) {
   });
 }
 
+// GET /m3u8?url=<playlist>: Init7's HLS playlist with every segment rewritten to /seg?url=..., so the TV's
+// native HLS player paces itself and the relay only does what the TV can't: the TLS connection to Init7.
+function serveM3u8(req, res) {
+  var url;
+  try {
+    url = decodeURIComponent(queryParams(req.url).url || '');
+  } catch (e) {
+    url = '';
+  }
+  if (!allowedInit7Url(url)) return sendJson(res, 403, { error: 'host not allowed' });
+  fetchShared(url, 1024 * 1024, HLS_PLAYLIST_TTL, function (err, body, finalUrl) {
+    if (err) {
+      log('m3u8 error ' + errText(err));
+      return sendJson(res, 502, { error: errText(err) });
+    }
+    var out = String(body.toString('utf8'))
+      .split('\n')
+      .map(function (raw) {
+        var line = raw.replace(/\r$/, '');
+        if (!line || line[0] === '#') return line;
+        var abs = urlLib.resolve(finalUrl, line.trim());
+        return 'http://127.0.0.1:' + PORT + '/seg?url=' + encodeURIComponent(abs);
+      })
+      .join('\n');
+    res.writeHead(200, headers({ 'Content-Type': 'application/vnd.apple.mpegurl' }));
+    res.end(out);
+  });
+}
+
+// GET /seg?url=<segment>: one HLS segment, streamed through (not buffered: Full HD segments are ~20 MB).
+function serveSegment(req, res) {
+  var url;
+  try {
+    url = decodeURIComponent(queryParams(req.url).url || '');
+  } catch (e) {
+    url = '';
+  }
+  if (!allowedInit7Url(url)) return sendJson(res, 403, { error: 'host not allowed' });
+  var t0 = Date.now();
+  var name = url.split('/').pop();
+  var attempt = function (insecureRetry) {
+    var opts = urlLib.parse(url);
+    if (tlsUnverified) {
+      opts.agent = insecureAgent;
+      opts.rejectUnauthorized = false;
+    } else {
+      opts.agent = hlsAgent;
+      opts.ca = INIT7_CA;
+    }
+    opts.servername = opts.hostname;
+    var up = https.get(opts, function (r) {
+      if (r.statusCode !== 200) {
+        r.resume();
+        log('seg ' + name + ' HTTP ' + r.statusCode);
+        return sendJson(res, r.statusCode === 404 ? 404 : 502, { error: 'HTTP ' + r.statusCode });
+      }
+      var h = { 'Content-Type': 'video/mp2t' };
+      if (r.headers['content-length']) h['Content-Length'] = r.headers['content-length'];
+      res.writeHead(200, headers(h));
+      r.pipe(res);
+      r.on('end', function () {
+        log('seg ' + name + ' done in ' + (Date.now() - t0) + ' ms');
+      });
+    });
+    up.setTimeout(HLS_TIMEOUT_MS, function () {
+      up.abort();
+    });
+    up.on('error', function (e) {
+      if (!insecureRetry && !tlsUnverified && CERT_ERRORS.test(errText(e))) {
+        tlsUnverified = true;
+        stats.tlsUnverified = true;
+        stats.tlsError = errText(e);
+        return attempt(true);
+      }
+      log('seg ' + name + ' error ' + errText(e));
+      if (!res.headersSent) sendJson(res, 502, { error: errText(e) });
+      else res.destroy();
+    });
+    req.on('close', function () {
+      up.abort();
+    });
+  };
+  attempt(false);
+}
+
 // GET /proxy?url=...: the Init7 API for the page, which TizenBrew serves from http://127.0.0.1:8081 and
 // which Init7's CORS-less API would otherwise refuse. Only *.init7.net, GET only.
 function serveProxy(req, res) {
@@ -657,28 +764,36 @@ function serveProxy(req, res) {
   );
 }
 
+var hlsIds = 0;
 function serveHls(target, req, res) {
+  var id = 'hls#' + ++hlsIds;
   var seen = {};
   var open = true;
   var started = false;
   var filter = null;
   var failures = 0;
   var timer = null;
-  function stop() {
+  var sent = 0;
+  var t0 = Date.now();
+  log(id + ' open track=' + target.track + ' ' + target.url.slice(0, 90) + ' range=' + (req.headers.range || '-') + ' ua=' + String(req.headers['user-agent'] || '').slice(0, 60));
+  function stop(why) {
     if (!open) return;
     open = false;
     clearTimeout(timer);
     stats.clients--;
+    log(id + ' closed (' + (why || 'client') + ') after ' + (Date.now() - t0) + ' ms, ' + sent + ' bytes');
   }
   function fail(text) {
     stats.lastError = 'hls: ' + text;
+    log(id + ' FAIL ' + text);
     if (!started) res.writeHead(502, CORS);
-    stop();
+    stop('fail');
     res.end();
   }
   function failed(err) {
-    stats.lastError = 'hls: ' + err.message;
-    if (++failures >= HLS_MAX_FAILURES) fail(err.message);
+    stats.lastError = 'hls: ' + errText(err);
+    log(id + ' error ' + errText(err) + ' (failures ' + (failures + 1) + ')');
+    if (++failures >= HLS_MAX_FAILURES) fail(errText(err));
     return open;
   }
   function send(segment) {
@@ -691,14 +806,18 @@ function serveHls(target, req, res) {
       started = true;
       res.writeHead(200, headers({ 'Content-Type': 'video/mp2t', Connection: 'close' }));
     }
-    if (backlog(res) > HLS_MAX_BACKLOG) {
+    var bl = backlog(res);
+    if (bl > HLS_MAX_BACKLOG) {
+      // The player reads only as fast as it plays: skip this segment (a short jump) instead of
+      // dropping the connection, which stopped playback on the TV after ~15 s.
       stats.dropped++;
-      stats.lastError = 'client too slow, dropped hls';
-      stop();
-      res.destroy();
+      log(id + ' skipped a segment, backlog ' + bl);
       return;
     }
-    res.write(filter ? filter(segment) : segment);
+    var data = filter ? filter(segment) : segment;
+    sent += data.length;
+    res.write(data);
+    log(id + ' wrote ' + data.length + ' bytes (total ' + sent + ', backlog before ' + bl + ')');
   }
   function next(todo, retry) {
     if (!open) return;
@@ -706,6 +825,7 @@ function serveHls(target, req, res) {
       timer = setTimeout(poll, HLS_POLL_MS);
       return;
     }
+    var ts = Date.now();
     fetchShared(todo[0], HLS_MAX_SEGMENT, HLS_SEGMENT_TTL, function (err, segment) {
       if (!open) return;
       if (err) {
@@ -718,12 +838,15 @@ function serveHls(target, req, res) {
         }
       } else {
         failures = 0;
+        log(id + ' segment ' + todo[0].split('/').pop() + ' ' + segment.length + ' bytes in ' + (Date.now() - ts) + ' ms');
         send(segment);
       }
       next(todo.slice(1));
     });
   }
+  var polls = 0;
   function poll() {
+    polls++;
     fetchShared(target.url, 1024 * 1024, HLS_PLAYLIST_TTL, function (err, body, finalUrl) {
       if (!open) return;
       if (err) {
@@ -732,11 +855,18 @@ function serveHls(target, req, res) {
       }
       var urls = parsePlaylist(body.toString('utf8'), finalUrl);
       if (!urls.length && !failed(new Error('empty playlist'))) return;
-      next(newSegments(urls, seen, HLS_START_SEGMENTS));
+      var todo = newSegments(urls, seen, HLS_START_SEGMENTS);
+      if (todo.length || polls % 10 === 1) log(id + ' playlist #' + polls + ': ' + urls.length + ' segments, ' + todo.length + ' new');
+      next(todo);
     });
   }
   stats.clients++;
-  req.on('close', stop);
+  req.on('close', function () {
+    stop('client closed');
+  });
+  res.on('finish', function () {
+    log(id + ' response finished');
+  });
   poll();
 }
 
@@ -789,7 +919,23 @@ function describe(target, res) {
 
 function handle(req, res) {
   stats.requests++;
+  if (!/^\/(stats|log|clientlog)/.test(req.url)) log(req.method + ' ' + req.url.slice(0, 140) + ' from ' + (req.socket && req.socket.remoteAddress));
   try {
+    if (req.url.indexOf('/clientlog?') === 0) {
+      var m = '';
+      try {
+        m = decodeURIComponent(queryParams(req.url).m || '');
+      } catch (e) {
+        m = '?';
+      }
+      log('app: ' + m.slice(0, 300));
+      res.writeHead(204, CORS);
+      return res.end();
+    }
+    if (req.url === '/log') {
+      res.writeHead(200, headers({ 'Content-Type': 'text/plain; charset=utf-8' }));
+      return res.end(logs.join('\n') + '\n');
+    }
     if (req.method === 'OPTIONS') {
       res.writeHead(204, headers({ 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': 'GET' }));
       return res.end();
@@ -809,6 +955,8 @@ function handle(req, res) {
       return setTimeout(shutdown, 100);
     }
     if (req.url.indexOf('/proxy?') === 0) return serveProxy(req, res);
+    if (req.url.indexOf('/m3u8?') === 0) return serveM3u8(req, res);
+    if (req.url.indexOf('/seg?') === 0) return serveSegment(req, res);
     var info = parseUdpPath(req.url, 'info');
     if (info) return describe(info, res);
     var hls = parseHlsPath(req.url);
@@ -849,13 +997,35 @@ server.on('error', function (e) {
 });
 listen();
 
+// Read-only diagnostics from the home network (http://<tv-ip>:8078/log and /stats), for debugging the
+// port without a web inspector. Serves nothing else: no streams, no proxy.
+var DEBUG_PORT = 8078;
+var debugServer = http.createServer(function (req, res) {
+  if (req.url === '/log' || req.url === '/stats') return handle(req, res);
+  res.writeHead(404, CORS);
+  res.end();
+});
+debugServer.on('error', function (e) {
+  if (e && e.code === 'EADDRINUSE' && listenTries < 6) setTimeout(function () {
+    try {
+      debugServer.listen(DEBUG_PORT, '0.0.0.0');
+    } catch (e2) {
+      // give up
+    }
+  }, 2000);
+});
+debugServer.listen(DEBUG_PORT, '0.0.0.0');
+log('relay ' + RELAY_VERSION + ' started, node ' + process.version);
+
 // Stops this relay so that a newer one can take the port.
 function shutdown() {
+  log('shutdown requested');
   values(feeds).forEach(function (f) {
     closeFeed(f, 'relay replaced');
   });
   try {
     server.close();
+    debugServer.close();
   } catch (e) {
     // not listening
   }

@@ -72,6 +72,8 @@ export const relay = {
   url: (group, audioPid) => RELAY_BASE + '/udp/' + group + (audioPid ? '?audio=' + audioPid : ''),
   // An HLS channel as one MPEG-TS stream fetched by the relay; `track` > 0 keeps only that audio track.
   hlsUrl: (playlist, track) => RELAY_BASE + '/hls?track=' + track + '&url=' + encodeURIComponent(playlist),
+  // Init7's HLS playlist with its segments routed through the relay (native HLS, the relay only does TLS).
+  m3u8Url: (playlist) => RELAY_BASE + '/m3u8?url=' + encodeURIComponent(playlist),
   infoUrl: (group) => RELAY_BASE + '/info/' + group,
   // Init7 API requests through the relay, for when the page may not fetch them itself.
   proxyUrl: (url) => RELAY_BASE + '/proxy?url=' + encodeURIComponent(url),

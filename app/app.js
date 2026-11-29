@@ -1,7 +1,7 @@
-// TV for Init7 (TizenBrew) 0.1.2 - built by tools/build.ps1 from src/js. Do not edit.
+// TV for Init7 (TizenBrew) 0.1.3 - built by tools/build.ps1 from src/js. Do not edit.
 (function () {
 'use strict';
-var __APP_VERSION__ = '0.1.2';
+var __APP_VERSION__ = '0.1.3';
 var __m = {};
 // ---- polyfills.js ----
 __m['polyfills'] = (function () {
@@ -133,6 +133,8 @@ const relay = {
   url: (group, audioPid) => RELAY_BASE + '/udp/' + group + (audioPid ? '?audio=' + audioPid : ''),
   // An HLS channel as one MPEG-TS stream fetched by the relay; `track` > 0 keeps only that audio track.
   hlsUrl: (playlist, track) => RELAY_BASE + '/hls?track=' + track + '&url=' + encodeURIComponent(playlist),
+  // Init7's HLS playlist with its segments routed through the relay (native HLS, the relay only does TLS).
+  m3u8Url: (playlist) => RELAY_BASE + '/m3u8?url=' + encodeURIComponent(playlist),
   infoUrl: (group) => RELAY_BASE + '/info/' + group,
   // Init7 API requests through the relay, for when the page may not fetch them itself.
   proxyUrl: (url) => RELAY_BASE + '/proxy?url=' + encodeURIComponent(url),
@@ -834,6 +836,7 @@ __m['player'] = (function () {
 const { actions } = __m['actions'];
 const { streamId } = __m['channels'];
 const { relay } = __m['relay'];
+const { RELAY_BASE } = __m['config'];
 const { settings } = __m['settings'];
 const { cachedTrackInfo, fetchTrackInfo, labelText, matchesPlayer, trackLabel } = __m['tracks'];
 const { isRealLanguage } = __m['util'];
@@ -901,11 +904,15 @@ function load() {
     attach(ch.hls, 'application/vnd.apple.mpegurl');
     return;
   }
+  // Default track of an HLS channel via the relay: native HLS with the relay as TLS proxy (/m3u8). After
+  // two failed starts, fall back to the relay joining the segments into one stream (/hls).
+  const nativeHls = viaHls && !filtered && retries < 2;
   attach(null);
   relay.ready().then(
     () => {
       if (channel !== ch) return;
-      attach(viaHls ? relay.hlsUrl(ch.hls, want) : relay.url(streamId(ch), pid), 'video/mp2t');
+      if (nativeHls) attach(relay.m3u8Url(ch.hls), 'application/vnd.apple.mpegurl');
+      else attach(viaHls ? relay.hlsUrl(ch.hls, want) : relay.url(streamId(ch), pid), 'video/mp2t');
     },
     (e) => {
       console.warn('[init7tv] ' + e.message);
@@ -1099,6 +1106,24 @@ const player = {
     return Object.assign({}, audioInfo(), { text: labelText(audioInfo().label) });
   },
 };
+
+// Debug: player events to the relay log (readable from the LAN at http://<tv-ip>:8078/log).
+function report(what) {
+  if (!relay.available()) return;
+  const err = video.error ? ' err=' + video.error.code + (video.error.message ? ':' + video.error.message : '') : '';
+  const buf = video.buffered && video.buffered.length ? video.buffered.end(video.buffered.length - 1).toFixed(1) : '-';
+  const msg =
+    what + ' ch=' + (channel ? channel.num + ' ' + channel.name : '-') + ' t=' + (video.currentTime || 0).toFixed(1) +
+    ' buf=' + buf + ' rs=' + video.readyState + ' ns=' + video.networkState + err +
+    ' src=' + String(video.currentSrc || '').slice(0, 80);
+  fetch(RELAY_BASE + '/clientlog?m=' + encodeURIComponent(msg)).catch(() => {});
+}
+['loadstart', 'loadedmetadata', 'playing', 'waiting', 'stalled', 'suspend', 'error', 'ended', 'pause', 'emptied', 'abort'].forEach(
+  (ev) => video.addEventListener(ev, () => report(ev), true),
+);
+setInterval(() => {
+  if (channel && !document.hidden) report('tick');
+}, 5000);
 return { player };
 })();
 // ---- chlist.js ----
