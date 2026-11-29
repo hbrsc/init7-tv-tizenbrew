@@ -26,11 +26,11 @@ root.innerHTML = `
     <div class="g-info"></div>
     <div class="g-grid"></div>
     <div class="hints g-hints">
-      <span><i class="key">OK</i>Watch</span>
-      <span><i class="key">◀▶</i>Time</span>
-      <span><i class="key">▲▼</i>Channel</span>
-      <span><i class="key">CH ∧∨</i>Page</span>
-      <span><i class="key">BACK</i>Close</span>
+      <span><i class="key">OK</i>Ansehen</span>
+      <span><i class="key">◀▶</i>Zeit</span>
+      <span><i class="key">▲▼</i>Sender</span>
+      <span><i class="key">CH ∧∨</i>Seite</span>
+      <span><i class="key">Zurück</i>Schliessen</span>
     </div>
   </div>`;
 const info = root.querySelector('.g-info');
@@ -51,7 +51,7 @@ function renderInfo() {
   if (!p) {
     info.innerHTML = `
       <div class="g-ch">${ch.num} · ${esc(ch.name)}</div>
-      <div class="g-title dim">No programme information</div>`;
+      <div class="g-title dim">Keine Programminformationen</div>`;
     return;
   }
   const live = p.start <= Date.now() && Date.now() < p.stop;
@@ -91,7 +91,7 @@ function renderGrid() {
     const progs = epg.range(ch.id, viewStart, viewEnd);
     if (!progs.length) {
       html += `<div class="g-cell empty${r === row ? ' focus' : ''}" style="left:0;width:${LINE_W - 6}px">
-        <span class="t">No programme information</span></div>`;
+        <span class="t">Keine Programminformationen</span></div>`;
     }
     for (const p of progs) {
       const left = px(Math.max(p.start, viewStart));
@@ -172,7 +172,7 @@ function activate(r, t) {
     hide();
     actions.tune(ch);
   } else {
-    actions.toast(`“${p.title}” starts ${day(p.start)} at ${hhmm(p.start)}`);
+    actions.toast(`«${p.title}» beginnt ${day(p.start)} um ${hhmm(p.start)}`);
   }
 }
 

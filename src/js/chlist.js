@@ -11,10 +11,10 @@ const ROW_H = 92;
 const PAGE = 7;
 const LANGS = ['de', 'fr', 'it', 'en'];
 const TABS = [
-  { key: 'all', label: 'All', filter: () => channels.all() },
+  { key: 'all', label: 'Alle', filter: () => channels.all() },
   { key: 'fav', label: '★', filter: () => channels.favourites() },
   ...LANGS.map((l) => ({ key: l, label: l.toUpperCase(), filter: () => channels.all().filter((c) => c.group === l) })),
-  { key: 'world', label: 'World', filter: () => channels.all().filter((c) => !LANGS.includes(c.group)) },
+  { key: 'world', label: 'Welt', filter: () => channels.all().filter((c) => !LANGS.includes(c.group)) },
 ];
 let tab = 'all';
 let items = [];
@@ -26,11 +26,11 @@ root.innerHTML = `
   </div>
   <div class="cl-view"><div class="cl-items"></div></div>
   <div class="hints">
-    <span><i class="key">OK</i>Watch</span>
-    <span><i class="key">Hold OK</i>★</span>
-    <span><i class="key">CH ∧∨</i>Page</span>
+    <span><i class="key">OK</i>Ansehen</span>
+    <span><i class="key">OK halten</i>★</span>
+    <span><i class="key">CH ∧∨</i>Seite</span>
     <span><i class="key">◀▶</i>Filter</span>
-    <span><i class="key">BACK</i>Close</span>
+    <span><i class="key">Zurück</i>Schliessen</span>
   </div>`;
 const view = root.querySelector('.cl-view');
 const list = root.querySelector('.cl-items');
@@ -41,7 +41,7 @@ function render() {
   if (!items.length) {
     list.innerHTML =
       '<div class="cl-empty">' +
-      (tab === 'fav' ? 'No favourites yet.<br>Hold OK on a channel to add it.' : 'No channels here.') +
+      (tab === 'fav' ? 'Noch keine Favoriten.<br>OK auf einem Sender gedrückt halten, um ihn hinzuzufügen.' : 'Keine Sender in dieser Gruppe.') +
       '</div>';
     list.style.transform = '';
     return;
@@ -102,7 +102,7 @@ function choose(i) {
 function toggleFav() {
   const ch = items[focus];
   if (!ch) return;
-  actions.toast((channels.toggleFav(ch.id) ? 'Added to' : 'Removed from') + ' favourites: ' + ch.name);
+  actions.toast((channels.toggleFav(ch.id) ? 'Zu Favoriten hinzugefügt: ' : 'Aus Favoriten entfernt: ') + ch.name);
   if (tab === 'fav') {
     items = channels.favourites();
     focus = Math.min(focus, Math.max(0, items.length - 1));

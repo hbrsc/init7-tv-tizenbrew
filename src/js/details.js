@@ -14,8 +14,8 @@ export function parseEpisode(ns) {
 export function episodeText(ep) {
   if (!ep) return '';
   const parts = [];
-  if (ep.season) parts.push('S' + ep.season);
-  if (ep.episode) parts.push('E' + ep.episode + (ep.total >= ep.episode ? '/' + ep.total : ''));
+  if (ep.season) parts.push('Staffel ' + ep.season);
+  if (ep.episode) parts.push('Folge ' + ep.episode + (ep.total >= ep.episode ? '/' + ep.total : ''));
   return parts.join(' ');
 }
 
@@ -24,20 +24,20 @@ export function metaParts(p) {
   const parts = [];
   const mins = Math.round((p.stop - p.start) / 60000);
   if (mins > 0) parts.push(mins + ' min');
-  if (p.cats && p.cats.length) parts.push(p.cats.join(', '));
+  if (p.cats && p.cats.length) parts.push(p.cats.map(categoryDe).join(', '));
   const ep = episodeText(p.episode);
   if (ep) parts.push(ep);
   if (p.country) parts.push(p.country);
   if (p.age > 0) parts.push(p.age + '+');
-  if (p.subtitles) parts.push('Subtitles');
+  if (p.subtitles) parts.push('Untertitel');
   return parts;
 }
 
 const ROLES = [
-  ['host', 'Host'],
-  ['actor', 'With'],
-  ['guest', 'Guests'],
-  ['director', 'Director'],
+  ['host', 'Moderation'],
+  ['actor', 'Mit'],
+  ['guest', 'Gäste'],
+  ['director', 'Regie'],
 ];
 
 // "With A, B, C · Director: D". At most `max` names per role, the rest is summarised as "+n".
@@ -48,7 +48,52 @@ export function creditsText(credits, max = 4) {
     const names = credits.filter((c) => c.position === role && c.name).map((c) => c.name);
     if (!names.length) continue;
     const shown = names.slice(0, max).join(', ') + (names.length > max ? ' +' + (names.length - max) : '');
-    out.push(label + (label === 'With' ? ' ' : ': ') + shown);
+    out.push(label + (label === 'Mit' ? ' ' : ': ') + shown);
   }
   return out.join(' · ');
 }
+
+// Init7's EPG categories are English; common ones shown in German, unknown ones as they come.
+const CATEGORY_DE = {
+  Series: 'Serie',
+  Drama: 'Drama',
+  Crime: 'Krimi',
+  Action: 'Action',
+  Sitcom: 'Sitcom',
+  Comedy: 'Komödie',
+  Thriller: 'Thriller',
+  Family: 'Familie',
+  Entertainment: 'Unterhaltung',
+  Docusoap: 'Doku-Soap',
+  Movie: 'Spielfilm',
+  Reality: 'Reality',
+  Documentary: 'Dokumentation',
+  Adventure: 'Abenteuer',
+  Commercial: 'Werbung',
+  'True Crime': 'True Crime',
+  Reportage: 'Reportage',
+  Mystery: 'Mystery',
+  'Sports magazine': 'Sportmagazin',
+  Satire: 'Satire',
+  'Science Fiction': 'Science-Fiction',
+  Football: 'Fussball',
+  'American Football': 'American Football',
+  Fantasy: 'Fantasy',
+  News: 'Nachrichten',
+  Sports: 'Sport',
+  Music: 'Musik',
+  Children: 'Kinder',
+  Animation: 'Animation',
+  Romance: 'Romantik',
+  Horror: 'Horror',
+  Western: 'Western',
+  History: 'Geschichte',
+  Nature: 'Natur',
+  Talk: 'Talk',
+  Quiz: 'Quiz',
+  Magazine: 'Magazin',
+  Weather: 'Wetter',
+  Travel: 'Reisen',
+  Cooking: 'Kochen',
+};
+export const categoryDe = (c) => CATEGORY_DE[c] || c;

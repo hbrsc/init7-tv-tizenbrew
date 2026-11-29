@@ -98,7 +98,7 @@ function commitNumber() {
   numEl.classList.add('hidden');
   const ch = channels.all()[n - 1];
   if (ch) tune(ch, { favMode: false });
-  else toast(`Channel ${n} does not exist`);
+  else toast(`Sender ${n} gibt es nicht`);
 }
 
 function digit(d) {
@@ -143,13 +143,13 @@ function liveKey(k) {
       break;
     case K.GREEN: {
       const a = player.cycleAudio();
-      toast(a ? `Audio ${a.index}/${a.total}: ${a.text}` : 'No other audio tracks');
+      toast(a ? `Ton ${a.index}/${a.total}: ${a.text}` : 'Keine weiteren Tonspuren');
       break;
     }
     case K.RED: {
       const ch = player.current();
       if (ch) {
-        toast((channels.toggleFav(ch.id) ? 'Added to' : 'Removed from') + ' favourites: ' + ch.name);
+        toast((channels.toggleFav(ch.id) ? 'Zu Favoriten hinzugefügt: ' : 'Aus Favoriten entfernt: ') + ch.name);
         banner.refresh();
       }
       break;
@@ -159,7 +159,7 @@ function liveKey(k) {
       else if (Date.now() - exitArmed < 2500) leave();
       else {
         exitArmed = Date.now();
-        toast('Press BACK again to exit');
+        toast('Zum Beenden nochmals Zurück drücken');
       }
       break;
     default:
@@ -301,7 +301,7 @@ async function start() {
     if (!auth.allowed) {
       player.stop();
       status.show(
-        `This connection (${auth.ip}) is not authorised for Init7 TV7.\nIt only works on an Init7 internet connection.`,
+        `Dieser Anschluss (${auth.ip}) ist nicht für Init7 TV7 freigeschaltet.\nTV7 funktioniert nur an einem Init7-Internetanschluss.`,
       );
       return;
     }

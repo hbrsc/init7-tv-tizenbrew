@@ -1,7 +1,7 @@
-// TV for Init7 (TizenBrew) 0.1.7 - built by tools/build.ps1 from src/js. Do not edit.
+// TV for Init7 (TizenBrew) 0.1.8 - built by tools/build.ps1 from src/js. Do not edit.
 (function () {
 'use strict';
-var __APP_VERSION__ = '0.1.7';
+var __APP_VERSION__ = '0.1.8';
 var __m = {};
 // ---- polyfills.js ----
 __m['polyfills'] = (function () {
@@ -422,8 +422,8 @@ function parseEpisode(ns) {
 function episodeText(ep) {
   if (!ep) return '';
   const parts = [];
-  if (ep.season) parts.push('S' + ep.season);
-  if (ep.episode) parts.push('E' + ep.episode + (ep.total >= ep.episode ? '/' + ep.total : ''));
+  if (ep.season) parts.push('Staffel ' + ep.season);
+  if (ep.episode) parts.push('Folge ' + ep.episode + (ep.total >= ep.episode ? '/' + ep.total : ''));
   return parts.join(' ');
 }
 
@@ -432,20 +432,20 @@ function metaParts(p) {
   const parts = [];
   const mins = Math.round((p.stop - p.start) / 60000);
   if (mins > 0) parts.push(mins + ' min');
-  if (p.cats && p.cats.length) parts.push(p.cats.join(', '));
+  if (p.cats && p.cats.length) parts.push(p.cats.map(categoryDe).join(', '));
   const ep = episodeText(p.episode);
   if (ep) parts.push(ep);
   if (p.country) parts.push(p.country);
   if (p.age > 0) parts.push(p.age + '+');
-  if (p.subtitles) parts.push('Subtitles');
+  if (p.subtitles) parts.push('Untertitel');
   return parts;
 }
 
 const ROLES = [
-  ['host', 'Host'],
-  ['actor', 'With'],
-  ['guest', 'Guests'],
-  ['director', 'Director'],
+  ['host', 'Moderation'],
+  ['actor', 'Mit'],
+  ['guest', 'Gäste'],
+  ['director', 'Regie'],
 ];
 
 // "With A, B, C · Director: D". At most `max` names per role, the rest is summarised as "+n".
@@ -456,11 +456,56 @@ function creditsText(credits, max = 4) {
     const names = credits.filter((c) => c.position === role && c.name).map((c) => c.name);
     if (!names.length) continue;
     const shown = names.slice(0, max).join(', ') + (names.length > max ? ' +' + (names.length - max) : '');
-    out.push(label + (label === 'With' ? ' ' : ': ') + shown);
+    out.push(label + (label === 'Mit' ? ' ' : ': ') + shown);
   }
   return out.join(' · ');
 }
-return { parseEpisode, episodeText, metaParts, creditsText };
+
+// Init7's EPG categories are English; common ones shown in German, unknown ones as they come.
+const CATEGORY_DE = {
+  Series: 'Serie',
+  Drama: 'Drama',
+  Crime: 'Krimi',
+  Action: 'Action',
+  Sitcom: 'Sitcom',
+  Comedy: 'Komödie',
+  Thriller: 'Thriller',
+  Family: 'Familie',
+  Entertainment: 'Unterhaltung',
+  Docusoap: 'Doku-Soap',
+  Movie: 'Spielfilm',
+  Reality: 'Reality',
+  Documentary: 'Dokumentation',
+  Adventure: 'Abenteuer',
+  Commercial: 'Werbung',
+  'True Crime': 'True Crime',
+  Reportage: 'Reportage',
+  Mystery: 'Mystery',
+  'Sports magazine': 'Sportmagazin',
+  Satire: 'Satire',
+  'Science Fiction': 'Science-Fiction',
+  Football: 'Fussball',
+  'American Football': 'American Football',
+  Fantasy: 'Fantasy',
+  News: 'Nachrichten',
+  Sports: 'Sport',
+  Music: 'Musik',
+  Children: 'Kinder',
+  Animation: 'Animation',
+  Romance: 'Romantik',
+  Horror: 'Horror',
+  Western: 'Western',
+  History: 'Geschichte',
+  Nature: 'Natur',
+  Talk: 'Talk',
+  Quiz: 'Quiz',
+  Magazine: 'Magazin',
+  Weather: 'Wetter',
+  Travel: 'Reisen',
+  Cooking: 'Kochen',
+};
+const categoryDe = (c) => CATEGORY_DE[c] || c;
+return { parseEpisode, episodeText, metaParts, creditsText, categoryDe };
 })();
 // ---- epg.js ----
 __m['epg'] = (function () {
@@ -640,35 +685,35 @@ const LANG_NAMES = {
   de: 'Deutsch',
   deu: 'Deutsch',
   ger: 'Deutsch',
-  en: 'English',
-  eng: 'English',
-  fr: 'Français',
-  fra: 'Français',
-  fre: 'Français',
-  it: 'Italiano',
-  ita: 'Italiano',
-  rm: 'Rumantsch',
-  roh: 'Rumantsch',
-  mul: 'Multilingual',
-  qaa: 'Original audio',
-  qad: 'Audio description',
-  nar: 'Audio description',
-  es: 'Español',
-  spa: 'Español',
-  pt: 'Português',
-  por: 'Português',
-  tr: 'Türkçe',
-  tur: 'Türkçe',
-  nl: 'Nederlands',
-  nld: 'Nederlands',
-  dut: 'Nederlands',
-  pl: 'Polski',
-  pol: 'Polski',
+  en: 'Englisch',
+  eng: 'Englisch',
+  fr: 'Französisch',
+  fra: 'Französisch',
+  fre: 'Französisch',
+  it: 'Italienisch',
+  ita: 'Italienisch',
+  rm: 'Rätoromanisch',
+  roh: 'Rätoromanisch',
+  mul: 'Mehrsprachig',
+  qaa: 'Originalton',
+  qad: 'Audiodeskription',
+  nar: 'Audiodeskription',
+  es: 'Spanisch',
+  spa: 'Spanisch',
+  pt: 'Portugiesisch',
+  por: 'Portugiesisch',
+  tr: 'Türkisch',
+  tur: 'Türkisch',
+  nl: 'Niederländisch',
+  nld: 'Niederländisch',
+  dut: 'Niederländisch',
+  pl: 'Polnisch',
+  pol: 'Polnisch',
 };
 
 // Unknown codes are shown as-is (upper case), e.g. "MIS".
 function langName(code) {
-  return LANG_NAMES[String(code || '').toLowerCase()] || (code ? String(code).toUpperCase() : 'Unknown');
+  return LANG_NAMES[String(code || '').toLowerCase()] || (code ? String(code).toUpperCase() : 'Unbekannt');
 }
 
 // Tracks that should never become the remembered default language.
@@ -708,7 +753,7 @@ function render() {
         ${credits ? `<div class="b-credits">${esc(credits)}</div>` : ''}
         ${expanded && now.desc ? `<div class="b-desc">${esc(now.desc)}</div>` : ''}
       </div>`
-    : '<div class="b-now"><div class="b-title dim">No programme information</div></div>';
+    : '<div class="b-now"><div class="b-title dim">Keine Programminformationen</div></div>';
 
   root.innerHTML = `
     <div class="b-head">
@@ -717,12 +762,12 @@ function render() {
       <div class="b-clock">${hhmm(Date.now())}</div>
     </div>
     ${nowHtml}
-    ${next ? `<div class="b-next">Next <b>${hhmm(next.start)}</b> ${esc(next.title)}</div>` : ''}
+    ${next ? `<div class="b-next">Danach <b>${hhmm(next.start)}</b> ${esc(next.title)}</div>` : ''}
     <div class="hints">
-      <span><i class="key">OK</i>Channels</span>
-      <span><i class="key">▲▼</i>Switch</span>
-      <span><i class="key">◀</i>TV guide</span>
-      <span><i class="key">▶</i>Audio · Favourite · Details</span>
+      <span><i class="key">OK</i>Senderliste</span>
+      <span><i class="key">▲▼</i>Umschalten</span>
+      <span><i class="key">◀</i>Programmführer</span>
+      <span><i class="key">▶</i>Ton · Favorit · Details</span>
     </div>`;
 }
 
@@ -798,10 +843,10 @@ function matchesPlayer(info, playerLangs) {
 }
 
 const PURPOSE = {
-  description: 'Audio description',
-  clear: 'Clean audio',
-  'spoken-subtitles': 'Spoken subtitles',
-  'music-effects': 'Music & effects',
+  description: 'Audiodeskription',
+  clear: 'Klare Sprache',
+  'spoken-subtitles': 'Gesprochene Untertitel',
+  'music-effects': 'Musik & Effekte',
 };
 
 function codecLabel(t) {
@@ -945,7 +990,7 @@ function scheduleRetry(reason) {
     filterFails = 0;
     filterGaveUp = true;
     pendingAudio = 0;
-    actions.toast('Audio track not available, playing the default track');
+    actions.toast('Tonspur nicht verfügbar, spiele die Standard-Tonspur');
     onTracks();
   }
   onState('retry');
@@ -1168,10 +1213,10 @@ const ROW_H = 92;
 const PAGE = 7;
 const LANGS = ['de', 'fr', 'it', 'en'];
 const TABS = [
-  { key: 'all', label: 'All', filter: () => channels.all() },
+  { key: 'all', label: 'Alle', filter: () => channels.all() },
   { key: 'fav', label: '★', filter: () => channels.favourites() },
   ...LANGS.map((l) => ({ key: l, label: l.toUpperCase(), filter: () => channels.all().filter((c) => c.group === l) })),
-  { key: 'world', label: 'World', filter: () => channels.all().filter((c) => !LANGS.includes(c.group)) },
+  { key: 'world', label: 'Welt', filter: () => channels.all().filter((c) => !LANGS.includes(c.group)) },
 ];
 let tab = 'all';
 let items = [];
@@ -1183,11 +1228,11 @@ root.innerHTML = `
   </div>
   <div class="cl-view"><div class="cl-items"></div></div>
   <div class="hints">
-    <span><i class="key">OK</i>Watch</span>
-    <span><i class="key">Hold OK</i>★</span>
-    <span><i class="key">CH ∧∨</i>Page</span>
+    <span><i class="key">OK</i>Ansehen</span>
+    <span><i class="key">OK halten</i>★</span>
+    <span><i class="key">CH ∧∨</i>Seite</span>
     <span><i class="key">◀▶</i>Filter</span>
-    <span><i class="key">BACK</i>Close</span>
+    <span><i class="key">Zurück</i>Schliessen</span>
   </div>`;
 const view = root.querySelector('.cl-view');
 const list = root.querySelector('.cl-items');
@@ -1198,7 +1243,7 @@ function render() {
   if (!items.length) {
     list.innerHTML =
       '<div class="cl-empty">' +
-      (tab === 'fav' ? 'No favourites yet.<br>Hold OK on a channel to add it.' : 'No channels here.') +
+      (tab === 'fav' ? 'Noch keine Favoriten.<br>OK auf einem Sender gedrückt halten, um ihn hinzuzufügen.' : 'Keine Sender in dieser Gruppe.') +
       '</div>';
     list.style.transform = '';
     return;
@@ -1259,7 +1304,7 @@ function choose(i) {
 function toggleFav() {
   const ch = items[focus];
   if (!ch) return;
-  actions.toast((channels.toggleFav(ch.id) ? 'Added to' : 'Removed from') + ' favourites: ' + ch.name);
+  actions.toast((channels.toggleFav(ch.id) ? 'Zu Favoriten hinzugefügt: ' : 'Aus Favoriten entfernt: ') + ch.name);
   if (tab === 'fav') {
     items = channels.favourites();
     focus = Math.min(focus, Math.max(0, items.length - 1));
@@ -1361,11 +1406,11 @@ root.innerHTML = `
     <div class="g-info"></div>
     <div class="g-grid"></div>
     <div class="hints g-hints">
-      <span><i class="key">OK</i>Watch</span>
-      <span><i class="key">◀▶</i>Time</span>
-      <span><i class="key">▲▼</i>Channel</span>
-      <span><i class="key">CH ∧∨</i>Page</span>
-      <span><i class="key">BACK</i>Close</span>
+      <span><i class="key">OK</i>Ansehen</span>
+      <span><i class="key">◀▶</i>Zeit</span>
+      <span><i class="key">▲▼</i>Sender</span>
+      <span><i class="key">CH ∧∨</i>Seite</span>
+      <span><i class="key">Zurück</i>Schliessen</span>
     </div>
   </div>`;
 const info = root.querySelector('.g-info');
@@ -1386,7 +1431,7 @@ function renderInfo() {
   if (!p) {
     info.innerHTML = `
       <div class="g-ch">${ch.num} · ${esc(ch.name)}</div>
-      <div class="g-title dim">No programme information</div>`;
+      <div class="g-title dim">Keine Programminformationen</div>`;
     return;
   }
   const live = p.start <= Date.now() && Date.now() < p.stop;
@@ -1426,7 +1471,7 @@ function renderGrid() {
     const progs = epg.range(ch.id, viewStart, viewEnd);
     if (!progs.length) {
       html += `<div class="g-cell empty${r === row ? ' focus' : ''}" style="left:0;width:${LINE_W - 6}px">
-        <span class="t">No programme information</span></div>`;
+        <span class="t">Keine Programminformationen</span></div>`;
     }
     for (const p of progs) {
       const left = px(Math.max(p.start, viewStart));
@@ -1507,7 +1552,7 @@ function activate(r, t) {
     hide();
     actions.tune(ch);
   } else {
-    actions.toast(`“${p.title}” starts ${day(p.start)} at ${hhmm(p.start)}`);
+    actions.toast(`«${p.title}» beginnt ${day(p.start)} um ${hhmm(p.start)}`);
   }
 }
 
@@ -1615,29 +1660,29 @@ function mainItems() {
   const fav = ch && channels.isFav(ch.id);
   return [
     {
-      html: `Audio: ${a ? esc(labelText(a.label)) : '–'}${a && a.total > 1 ? ` <span class="m-sub">(${a.index}/${a.total})</span>` : ''} <span class="m-more">›</span>`,
+      html: `Ton: ${a ? esc(labelText(a.label)) : '–'}${a && a.total > 1 ? ` <span class="m-sub">(${a.index}/${a.total})</span>` : ''} <span class="m-more">›</span>`,
       act() {
         if (!a || a.total < 2) {
-          actions.toast('No other audio tracks');
+          actions.toast('Keine weiteren Tonspuren');
           return;
         }
         setMode('audio');
       },
     },
     {
-      html: fav ? '★ Remove from favourites' : '☆ Add to favourites',
+      html: fav ? '★ Aus Favoriten entfernen' : '☆ Zu Favoriten hinzufügen',
       act() {
         if (ch) channels.toggleFav(ch.id);
       },
     },
-    { html: 'Programme details', close: true, act: () => banner.show(ch, { expanded: true }) },
-    { html: 'TV guide', close: true, act: () => guide.show() },
+    { html: 'Sendungsdetails', close: true, act: () => banner.show(ch, { expanded: true }) },
+    { html: 'Programmführer', close: true, act: () => guide.show() },
     {
-      html: 'Reload stream',
+      html: 'Stream neu laden',
       close: true,
       act() {
         player.reload();
-        actions.toast('Reloading stream…');
+        actions.toast('Stream wird neu geladen …');
       },
     },
   ];
@@ -1653,7 +1698,7 @@ function audioItems() {
     act() {
       if (t.current) return;
       player.selectAudio(t.index);
-      actions.toast('Audio: ' + labelText(t.label));
+      actions.toast('Ton: ' + labelText(t.label));
     },
   }));
 }
@@ -1674,14 +1719,14 @@ function setMode(m) {
 function render() {
   items = mode === 'audio' ? audioItems() : mainItems();
   const ch = player.current();
-  const head = mode === 'audio' ? 'Audio track' : ch ? `${ch.num} · ${esc(ch.name)}` : 'Options';
+  const head = mode === 'audio' ? 'Tonspur' : ch ? `${ch.num} · ${esc(ch.name)}` : 'Optionen';
   root.classList.toggle('audio', mode === 'audio');
   root.innerHTML = `
     <div class="m-head">${head}</div>
     ${items.map((it, i) => `<div class="m-item${i === focus ? ' focus' : ''}" data-i="${i}">${it.html}</div>`).join('')}
     <div class="hints">
-      <span><i class="key">OK</i>Select</span>
-      <span><i class="key">BACK</i>${mode === 'audio' ? 'Back' : 'Close'}</span>
+      <span><i class="key">OK</i>Auswählen</span>
+      <span><i class="key">Zurück</i>${mode === 'audio' ? 'Zurück' : 'Schliessen'}</span>
     </div>`;
 }
 
@@ -1864,7 +1909,7 @@ function commitNumber() {
   numEl.classList.add('hidden');
   const ch = channels.all()[n - 1];
   if (ch) tune(ch, { favMode: false });
-  else toast(`Channel ${n} does not exist`);
+  else toast(`Sender ${n} gibt es nicht`);
 }
 
 function digit(d) {
@@ -1909,13 +1954,13 @@ function liveKey(k) {
       break;
     case K.GREEN: {
       const a = player.cycleAudio();
-      toast(a ? `Audio ${a.index}/${a.total}: ${a.text}` : 'No other audio tracks');
+      toast(a ? `Ton ${a.index}/${a.total}: ${a.text}` : 'Keine weiteren Tonspuren');
       break;
     }
     case K.RED: {
       const ch = player.current();
       if (ch) {
-        toast((channels.toggleFav(ch.id) ? 'Added to' : 'Removed from') + ' favourites: ' + ch.name);
+        toast((channels.toggleFav(ch.id) ? 'Zu Favoriten hinzugefügt: ' : 'Aus Favoriten entfernt: ') + ch.name);
         banner.refresh();
       }
       break;
@@ -1925,7 +1970,7 @@ function liveKey(k) {
       else if (Date.now() - exitArmed < 2500) leave();
       else {
         exitArmed = Date.now();
-        toast('Press BACK again to exit');
+        toast('Zum Beenden nochmals Zurück drücken');
       }
       break;
     default:
@@ -2067,7 +2112,7 @@ async function start() {
     if (!auth.allowed) {
       player.stop();
       status.show(
-        `This connection (${auth.ip}) is not authorised for Init7 TV7.\nIt only works on an Init7 internet connection.`,
+        `Dieser Anschluss (${auth.ip}) ist nicht für Init7 TV7 freigeschaltet.\nTV7 funktioniert nur an einem Init7-Internetanschluss.`,
       );
       return;
     }

@@ -26,7 +26,7 @@ function render() {
         ${credits ? `<div class="b-credits">${esc(credits)}</div>` : ''}
         ${expanded && now.desc ? `<div class="b-desc">${esc(now.desc)}</div>` : ''}
       </div>`
-    : '<div class="b-now"><div class="b-title dim">No programme information</div></div>';
+    : '<div class="b-now"><div class="b-title dim">Keine Programminformationen</div></div>';
 
   root.innerHTML = `
     <div class="b-head">
@@ -35,12 +35,12 @@ function render() {
       <div class="b-clock">${hhmm(Date.now())}</div>
     </div>
     ${nowHtml}
-    ${next ? `<div class="b-next">Next <b>${hhmm(next.start)}</b> ${esc(next.title)}</div>` : ''}
+    ${next ? `<div class="b-next">Danach <b>${hhmm(next.start)}</b> ${esc(next.title)}</div>` : ''}
     <div class="hints">
-      <span><i class="key">OK</i>Channels</span>
-      <span><i class="key">▲▼</i>Switch</span>
-      <span><i class="key">◀</i>TV guide</span>
-      <span><i class="key">▶</i>Audio · Favourite · Details</span>
+      <span><i class="key">OK</i>Senderliste</span>
+      <span><i class="key">▲▼</i>Umschalten</span>
+      <span><i class="key">◀</i>Programmführer</span>
+      <span><i class="key">▶</i>Ton · Favorit · Details</span>
     </div>`;
 }
 

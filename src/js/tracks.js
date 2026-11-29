@@ -37,10 +37,10 @@ export function matchesPlayer(info, playerLangs) {
 }
 
 const PURPOSE = {
-  description: 'Audio description',
-  clear: 'Clean audio',
-  'spoken-subtitles': 'Spoken subtitles',
-  'music-effects': 'Music & effects',
+  description: 'Audiodeskription',
+  clear: 'Klare Sprache',
+  'spoken-subtitles': 'Gesprochene Untertitel',
+  'music-effects': 'Musik & Effekte',
 };
 
 function codecLabel(t) {

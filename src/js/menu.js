@@ -20,29 +20,29 @@ function mainItems() {
   const fav = ch && channels.isFav(ch.id);
   return [
     {
-      html: `Audio: ${a ? esc(labelText(a.label)) : '–'}${a && a.total > 1 ? ` <span class="m-sub">(${a.index}/${a.total})</span>` : ''} <span class="m-more">›</span>`,
+      html: `Ton: ${a ? esc(labelText(a.label)) : '–'}${a && a.total > 1 ? ` <span class="m-sub">(${a.index}/${a.total})</span>` : ''} <span class="m-more">›</span>`,
       act() {
         if (!a || a.total < 2) {
-          actions.toast('No other audio tracks');
+          actions.toast('Keine weiteren Tonspuren');
           return;
         }
         setMode('audio');
       },
     },
     {
-      html: fav ? '★ Remove from favourites' : '☆ Add to favourites',
+      html: fav ? '★ Aus Favoriten entfernen' : '☆ Zu Favoriten hinzufügen',
       act() {
         if (ch) channels.toggleFav(ch.id);
       },
     },
-    { html: 'Programme details', close: true, act: () => banner.show(ch, { expanded: true }) },
-    { html: 'TV guide', close: true, act: () => guide.show() },
+    { html: 'Sendungsdetails', close: true, act: () => banner.show(ch, { expanded: true }) },
+    { html: 'Programmführer', close: true, act: () => guide.show() },
     {
-      html: 'Reload stream',
+      html: 'Stream neu laden',
       close: true,
       act() {
         player.reload();
-        actions.toast('Reloading stream…');
+        actions.toast('Stream wird neu geladen …');
       },
     },
   ];
@@ -58,7 +58,7 @@ function audioItems() {
     act() {
       if (t.current) return;
       player.selectAudio(t.index);
-      actions.toast('Audio: ' + labelText(t.label));
+      actions.toast('Ton: ' + labelText(t.label));
     },
   }));
 }
@@ -79,14 +79,14 @@ function setMode(m) {
 function render() {
   items = mode === 'audio' ? audioItems() : mainItems();
   const ch = player.current();
-  const head = mode === 'audio' ? 'Audio track' : ch ? `${ch.num} · ${esc(ch.name)}` : 'Options';
+  const head = mode === 'audio' ? 'Tonspur' : ch ? `${ch.num} · ${esc(ch.name)}` : 'Optionen';
   root.classList.toggle('audio', mode === 'audio');
   root.innerHTML = `
     <div class="m-head">${head}</div>
     ${items.map((it, i) => `<div class="m-item${i === focus ? ' focus' : ''}" data-i="${i}">${it.html}</div>`).join('')}
     <div class="hints">
-      <span><i class="key">OK</i>Select</span>
-      <span><i class="key">BACK</i>${mode === 'audio' ? 'Back' : 'Close'}</span>
+      <span><i class="key">OK</i>Auswählen</span>
+      <span><i class="key">Zurück</i>${mode === 'audio' ? 'Zurück' : 'Schliessen'}</span>
     </div>`;
 }
 

@@ -114,7 +114,7 @@ function scheduleRetry(reason) {
     filterFails = 0;
     filterGaveUp = true;
     pendingAudio = 0;
-    actions.toast('Audio track not available, playing the default track');
+    actions.toast('Tonspur nicht verfügbar, spiele die Standard-Tonspur');
     onTracks();
   }
   onState('retry');
