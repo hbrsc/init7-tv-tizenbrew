@@ -1,7 +1,7 @@
-// TV for Init7 (TizenBrew) 0.1.12 - built by tools/build.ps1 from src/js. Do not edit.
+// TV for Init7 (TizenBrew) 0.1.13 - built by tools/build.ps1 from src/js. Do not edit.
 (function () {
 'use strict';
-var __APP_VERSION__ = '0.1.12';
+var __APP_VERSION__ = '0.1.13';
 var __m = {};
 // ---- polyfills.js ----
 __m['polyfills'] = (function () {
@@ -965,8 +965,9 @@ function attachNow(url, type, gen) {
 // HLS where Init7 offers it (fastest start), otherwise multicast through the relay service.
 // A non-default audio track always comes from the relay as the stream's only audio track.
 // Channels the user switched to multicast in the menu (some HLS streams freeze on the TV, e.g. Kanal 9).
-// Kanal 9's HLS freezes on the Q70R (2026-11-29), so it starts on multicast unless changed in the menu.
-const DEFAULT_MULTICAST = ['233.50.230.43:5000'];
+// Channels that start on multicast unless changed in the menu (none by default: Kanal 9, which freezes on
+// the Q70R, freezes over multicast too).
+const DEFAULT_MULTICAST = [];
 const forcedMulticast = (c) => settings.get('multicast', DEFAULT_MULTICAST).indexOf(c.id) >= 0;
 
 function load() {
