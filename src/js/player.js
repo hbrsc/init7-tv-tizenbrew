@@ -313,3 +313,10 @@ function report(what) {
 setInterval(() => {
   if (channel && !document.hidden) report('tick');
 }, 5000);
+
+// SD (576i/480i) is 16:9 anamorphic in practice; see #video.sd in app.css.
+['loadedmetadata', 'playing', 'resize'].forEach((ev) =>
+  video.addEventListener(ev, () => {
+    video.classList.toggle('sd', video.videoHeight > 0 && video.videoHeight <= 576 && video.videoWidth / video.videoHeight < 1.5);
+  }),
+);

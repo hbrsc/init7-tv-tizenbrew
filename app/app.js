@@ -1,7 +1,7 @@
-// TV for Init7 (TizenBrew) 0.1.6 - built by tools/build.ps1 from src/js. Do not edit.
+// TV for Init7 (TizenBrew) 0.1.7 - built by tools/build.ps1 from src/js. Do not edit.
 (function () {
 'use strict';
-var __APP_VERSION__ = '0.1.6';
+var __APP_VERSION__ = '0.1.7';
 var __m = {};
 // ---- polyfills.js ----
 __m['polyfills'] = (function () {
@@ -1144,6 +1144,13 @@ function report(what) {
 setInterval(() => {
   if (channel && !document.hidden) report('tick');
 }, 5000);
+
+// SD (576i/480i) is 16:9 anamorphic in practice; see #video.sd in app.css.
+['loadedmetadata', 'playing', 'resize'].forEach((ev) =>
+  video.addEventListener(ev, () => {
+    video.classList.toggle('sd', video.videoHeight > 0 && video.videoHeight <= 576 && video.videoWidth / video.videoHeight < 1.5);
+  }),
+);
 return { player };
 })();
 // ---- chlist.js ----

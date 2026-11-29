@@ -714,3 +714,9 @@ body.guide-open #spinner {
 #chlist .hints > * + * { margin-left: 14px; }
 .g-chan > * + * { margin-left: 12px; }
 #menu.audio .m-item > * + * { margin-left: 14px; }
+
+/* SD channels (720x576) are broadcast anamorphic 16:9, but Tizen's player ignores the aspect flag and
+   pillarboxes them as 4:3. Stretch them to the 16:9 box. */
+#video.sd {
+  object-fit: fill;
+}
