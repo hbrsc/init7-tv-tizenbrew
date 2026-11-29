@@ -1,7 +1,7 @@
-// TV for Init7 (TizenBrew) 0.1.8 - built by tools/build.ps1 from src/js. Do not edit.
+// TV for Init7 (TizenBrew) 0.1.9 - built by tools/build.ps1 from src/js. Do not edit.
 (function () {
 'use strict';
-var __APP_VERSION__ = '0.1.8';
+var __APP_VERSION__ = '0.1.9';
 var __m = {};
 // ---- polyfills.js ----
 __m['polyfills'] = (function () {
@@ -916,12 +916,37 @@ let filterGaveUp = false; // until the channel changes or a track is chosen by h
 let onState = () => {};
 let onTracks = () => {};
 
+// Tizen's player holds on to an endless relay stream (/udp, /hls) after the source changes, sometimes for
+// ~50 s, and blocks the next channel and the app meanwhile (TV log). So such a stream is cut at the relay
+// (/stop) before the player is touched.
+let relayStreamOpen = false;
+let attachToken = 0;
+const isRelayStream = (url) => !!url && url.indexOf(RELAY_BASE + '/udp/') === 0 || (!!url && url.indexOf(RELAY_BASE + '/hls?') === 0);
+
 function attach(url, type) {
   clearTimeout(retryTimer);
   retryTimer = 0;
   stuckTicks = 0;
   audioApplied = false;
   audioIndex = 0;
+  const token = ++attachToken;
+  if (!relayStreamOpen) {
+    attachNow(url, type);
+    return;
+  }
+  relayStreamOpen = false;
+  let done = false;
+  const go = () => {
+    if (done) return;
+    done = true;
+    if (token === attachToken) attachNow(url, type);
+  };
+  fetch(RELAY_BASE + '/stop', { cache: 'no-store' }).then(go, go);
+  setTimeout(go, 600);
+}
+
+function attachNow(url, type) {
+  relayStreamOpen = isRelayStream(url);
   video.pause();
   while (video.firstChild) video.removeChild(video.firstChild);
   video.removeAttribute('src');
@@ -1187,8 +1212,8 @@ function report(what) {
   (ev) => video.addEventListener(ev, () => report(ev), true),
 );
 setInterval(() => {
-  if (channel && !document.hidden) report('tick');
-}, 5000);
+  if (channel && !document.hidden && video.readyState < 3) report('tick');
+}, 10000);
 
 // SD (576i/480i) is 16:9 anamorphic in practice; see #video.sd in app.css.
 ['loadedmetadata', 'playing', 'resize'].forEach((ev) =>

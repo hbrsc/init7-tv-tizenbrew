@@ -90,7 +90,7 @@ var PROXY_MAX = 16 * 1024 * 1024;
 
 var hlsAgent = new https.Agent({ keepAlive: true, ca: INIT7_CA });
 var hlsCache = {}; // URL -> { waiters } while loading, then { body, finalUrl } until the TTL ends
-var RELAY_VERSION = '0.1.5';
+var RELAY_VERSION = '0.1.9';
 var stats = { started: Date.now(), version: RELAY_VERSION, node: process.version, clients: 0, requests: 0, packets: 0, bytes: 0, dropped: 0, lastError: null };
 
 // Debug log, readable at /log (also from the LAN on DEBUG_PORT while the TV port is being debugged).
@@ -549,10 +549,41 @@ function serveUdp(target, req, res) {
   var recent = feed.buffer.chunks();
   if (recent.length) res.write(Buffer.concat(filter ? recent.map(filter) : recent));
   feed.clients.push(client);
+  var entry = trackStream('udp ' + group, function () {
+    close();
+    res.destroy();
+  });
   req.on('close', function () {
+    untrackStream(entry);
     log('udp ' + group + ' client closed, feed packets so far ' + stats.packets);
     close();
   });
+}
+
+// Endless streams (/udp, /hls) currently open. Tizen's player does not let go of such a connection when the
+// app switches channels: it waits, sometimes ~50 s, and blocks the new channel (and the app) meanwhile. So
+// the app calls /stop before switching, which cuts every open stream from this side.
+var activeStreams = [];
+function trackStream(name, cut) {
+  var entry = { name: name, cut: cut };
+  activeStreams.push(entry);
+  return entry;
+}
+function untrackStream(entry) {
+  var i = activeStreams.indexOf(entry);
+  if (i >= 0) activeStreams.splice(i, 1);
+}
+function stopStreams() {
+  var list = activeStreams.slice();
+  activeStreams = [];
+  list.forEach(function (e) {
+    try {
+      e.cut();
+    } catch (err) {
+      // already gone
+    }
+  });
+  return list.length;
 }
 
 // ---------------------------------------------------------------- HTTPS fetch (HLS + API proxy)
@@ -871,7 +902,12 @@ function serveHls(target, req, res) {
     });
   }
   stats.clients++;
+  var entry = trackStream(id, function () {
+    stop('stopped by app');
+    res.destroy();
+  });
   req.on('close', function () {
+    untrackStream(entry);
     stop('client closed');
   });
   res.on('finish', function () {
@@ -959,6 +995,11 @@ function handle(req, res) {
         out[k] = stats[k];
       });
       return sendJson(res, 200, out);
+    }
+    if (req.url === '/stop' || req.url.indexOf('/stop?') === 0) {
+      var n = stopStreams();
+      if (n) log('stop: cut ' + n + ' open stream(s)');
+      return sendJson(res, 200, { stopped: n });
     }
     if (req.url.indexOf('/shutdown') === 0) {
       sendJson(res, 200, { stopping: RELAY_VERSION });
