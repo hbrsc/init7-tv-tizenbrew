@@ -18,13 +18,15 @@ beim Start, Full-HD-Varianten der SRG-Sender.
 TizenBrew (Widget auf dem TV)
  ├─ lädt app/index.html über seinen Proxy http://127.0.0.1:8081/module/<modul>/…  (Quelle: jsDelivr)
  │    └─ <video> (nativer Tizen-Player)
- │         ├─ 102 HLS-Sender: direkt von Init7 (https://…cache.tv.init7.net)
+ │         ├─ 102 HLS-Sender: Playlist über das Relay (/m3u8), Segmente per HTTP direkt von *.cache.tv.init7.net
  │         └─ 140 reine Multicast-Sender: http://127.0.0.1:8077/udp/<gruppe>:5000
  └─ startet service/relay.js im TizenBrew-Node.js-Service (package.json → serviceFile)
       ├─ /udp/…   tritt der Multicast-Gruppe bei und liefert MPEG-TS über HTTP (6-s-Puffer)
-      ├─ /hls?…   HLS-Sender mit nur einer Audiospur
+      ├─ /m3u8?…  HLS-Playlist von Init7 (TLS macht das Relay, der TV kennt ISRG Root X2 nicht)
+      ├─ /hls?…   HLS-Sender als ein TS-Stream (Rückfall, bzw. mit nur einer Audiospur)
       ├─ /info/…  Audiospur-Beschreibungen aus der PMT
-      └─ /proxy?… Init7-API mit CORS-Header (die Seite läuft auf 127.0.0.1, Init7 sendet kein CORS)
+      ├─ /proxy?… Init7-API und Logos mit CORS-Header (die Seite läuft auf 127.0.0.1)
+      └─ /stop    kappt offene Streams vor einem Senderwechsel (der Tizen-Player hält sie sonst fest)
 ```
 
 Unterschiede zur webOS-Version:
@@ -41,19 +43,45 @@ Unterschiede zur webOS-Version:
 - **Ohne Bundler-Toolchain:** `tools/build.ps1` bündelt `src/js` zu einem klassischen Skript
   `app/app.js` (keine ES-Module nötig), CSS ohne Flexbox-`gap` (gibt es erst ab Chromium 84).
 
-## Ungetestet / Vermutungen
+## Stand (getestet auf QE55Q70R, Tizen 5.0, TizenBrew-Node v4.4.3)
 
-Diese Punkte konnten ohne TV nicht geprüft werden:
+- HLS-Sender starten in 1–2 s, Multicast-Sender in ca. 20 s (Gruppenbeitritt ~3 s, danach puffert der
+  Samsung-Player gut 10 s, bevor er das Bild zeigt).
+- Multicast funktioniert im IOT-VLAN mit IGMP-Proxy auf dem Init7-WAN.
+- SD-Sender (720×576, anamorph 16:9) werden auf 16:9 gestreckt, der Tizen-Player ignoriert das Formatsignal.
+- Pro HLS-Sender lässt sich im Optionsmenü (▶) die Quelle auf Multicast umstellen.
 
-1. Ob Tizens `<video>` die Init7-HLS-Streams (MPEG-TS, H.264/MPEG-2, MP2/AC-3) direkt abspielt.
-   Wahrscheinlich ja (nativer Player), aber nicht bestätigt.
-2. Ob der TizenBrew-Service Multicast empfangen darf (`dgram` + `addMembership`) und ob `<video>` einen
-   endlosen MPEG-TS-Stream über HTTP abspielt. Davon hängen die 140 Multicast-Sender ab.
-3. Ob Audiospur-Wechsel sauber laufen (über den Relay mit nur einer Spur, wie bei webOS).
-4. Welche Node-Version TizenBrew auf Tizen 5.0 nutzt (das Relay ist absichtlich ES5).
+## Bekannte Probleme
 
-Diagnose auf dem TV: `http://127.0.0.1:8077/stats` zeigt Node-Version, offene Multicast-Feeds und den
-letzten Fehler (z. B. über den TizenBrew-Debug-Modus / Remote-Inspector).
+### Kanal 9 (Platz 46) friert ein – offen
+
+Bild und Ton bleiben gleich zu Beginn stehen, über HLS **und** über Multicast. Die Daten kommen vollständig
+an, der Player meldet `playing` und keinen Fehler. Analyse eines HLS-Segments (2026-11-29) im Vergleich
+mit funktionierenden Sendern (TeleZüri, 3+):
+
+| | Kanal 9 | TeleZüri / 3+ |
+|---|---|---|
+| Video | H.264 High, Level 4.1, 1920×1080 progressiv | H.264 High, Level 4.0, 1080 |
+| Bildrate | **30 fps** (180 Access Units in 6 s) | 25/50 |
+| SEI | **nur Payload-Typ 229** (reserviert), 1× pro IDR | Typ 0/1 (Buffering Period / Picture Timing) |
+| Audio | MPEG-1 Layer II, 128 kbit/s, 48 kHz | MPEG-1 Layer II, 192 kbit/s, 48 kHz |
+| PCR-Abstand | ~40 ms | ~20 ms |
+
+Vermutung: Der Samsung-Player verträgt die nicht standardisierten SEI-Daten oder die 30 fps in diesem
+Stream nicht. Mögliche Abhilfe (nicht umgesetzt): das Relay entfernt die SEI-NAL-Units vom Typ 229 aus
+dem Videostrom (PES neu verpacken), Kanal 9 liefe dann über das Relay.
+
+### Sonstiges
+
+- Den Samsung-eigenen Player (AVPlay) können TizenBrew-App-Module nicht nutzen (keine `webapis`).
+- `video.currentTime` bleibt bei Live-Streams auf Tizen 0, `webkitDecodedFrameCount` ebenfalls; der
+  Stall-Watchdog verlässt sich deshalb auf `waiting`/`stalled`.
+
+## Diagnose
+
+Das Relay führt ein Protokoll (Player-Ereignisse, Tasten, Multicast-Beitritte). Aus dem Heimnetz lesbar
+(nur lesend): `http://<TV-IP>:8078/log`, `http://<TV-IP>:8078/stats`,
+`http://<TV-IP>:8078/mcast-test?group=233.50.230.x` (tritt 3 s einer Gruppe bei und zählt Pakete).
 
 ## Installation
 
