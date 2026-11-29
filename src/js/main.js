@@ -313,7 +313,7 @@ async function start() {
       'Init7 TV nicht erreichbar, neuer Versuch in 10 s …\n\n' +
         'Fehler: ' + String((e && e.message) || e) + '\n' +
         'Direkt: ' + (apiDiag.direct || '–') + '\n' +
-        'Relay: ' + (relay.available() ? 'läuft' : 'nicht erreichbar' + (relay.lastError() ? ' (' + relay.lastError() + ')' : '')) +
+        'Relay: ' + (relay.available() ? 'läuft' + (relay.node() ? ' (Node ' + relay.node() + ')' : '') : 'nicht erreichbar' + (relay.lastError() ? ' (' + relay.lastError() + ')' : '')) +
         (apiDiag.proxy ? '\nÜber Relay: ' + apiDiag.proxy : '') +
         '\nVersion ' + APP_VERSION,
     );

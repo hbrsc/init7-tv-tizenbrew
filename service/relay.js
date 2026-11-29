@@ -90,7 +90,8 @@ var PROXY_MAX = 16 * 1024 * 1024;
 
 var hlsAgent = new https.Agent({ keepAlive: true, ca: INIT7_CA });
 var hlsCache = {}; // URL -> { waiters } while loading, then { body, finalUrl } until the TTL ends
-var stats = { started: Date.now(), node: process.version, clients: 0, requests: 0, packets: 0, bytes: 0, dropped: 0, lastError: null };
+var RELAY_VERSION = '0.1.2';
+var stats = { started: Date.now(), version: RELAY_VERSION, node: process.version, clients: 0, requests: 0, packets: 0, bytes: 0, dropped: 0, lastError: null };
 var feeds = {}; // '<group>:<port>' -> feed
 
 // ---------------------------------------------------------------- Buffer helpers (Node 4 safe)
@@ -528,19 +529,51 @@ function serveUdp(target, req, res) {
 
 // ---------------------------------------------------------------- HTTPS fetch (HLS + API proxy)
 
+// Certificate checks that fail when the TV's Node.js/OpenSSL can't build Init7's Let's Encrypt chain even
+// with the bundled ISRG roots. Then the relay falls back to an unverified TLS connection for *.init7.net
+// (still encrypted, but not authenticated). Init7 needs no login, so no credentials are at stake; the
+// fallback is reported in /stats as tlsUnverified.
+var CERT_ERRORS = /CERT|ISSUER|SELF_SIGNED|VERIFY|certificate/i;
+var tlsUnverified = false;
+var insecureAgent = new https.Agent({ keepAlive: true, rejectUnauthorized: false });
+
+function errText(e) {
+  return (e && (e.code ? e.code + ': ' : '') + (e.message || e)) || String(e);
+}
+
 function fetchBuffer(url, maxBytes, cb, redirects, allowHttp) {
+  fetchBufferOnce(url, maxBytes, function (err, body, finalUrl, info) {
+    if (err && !tlsUnverified && /^https:/.test(url) && CERT_ERRORS.test(errText(err))) {
+      stats.tlsError = errText(err);
+      tlsUnverified = true;
+      stats.tlsUnverified = true;
+      fetchBufferOnce(url, maxBytes, cb, redirects, allowHttp);
+      return;
+    }
+    cb(err, body, finalUrl, info);
+  }, redirects, allowHttp);
+}
+
+function fetchBufferOnce(url, maxBytes, cb, redirects, allowHttp) {
   var done = false;
   function finish(err, body, info) {
     if (done) return;
     done = true;
+    if (err) stats.lastFetchError = errText(err) + ' (' + url.slice(0, 80) + ')';
     cb(err, body, url, info);
   }
   if (!allowedInit7Url(url, allowHttp)) return finish(new Error('host not allowed'));
   var opts = urlLib.parse(url);
   var lib = opts.protocol === 'http:' ? http : https;
   if (lib === https) {
-    opts.agent = hlsAgent;
-    opts.ca = INIT7_CA;
+    if (tlsUnverified) {
+      opts.agent = insecureAgent;
+      opts.rejectUnauthorized = false;
+    } else {
+      opts.agent = hlsAgent;
+      opts.ca = INIT7_CA;
+    }
+    opts.servername = opts.hostname;
   }
   var req = lib.get(opts, function (r) {
     var left = redirects === undefined ? 3 : redirects;
@@ -615,7 +648,7 @@ function serveProxy(req, res) {
     url,
     PROXY_MAX,
     function (err, body, finalUrl, info) {
-      if (err) return sendJson(res, (info && info.status) || 502, { error: String(err.message || err) });
+      if (err) return sendJson(res, (info && info.status) || 502, { error: errText(err) });
       res.writeHead(200, headers({ 'Content-Type': (info && info.type) || 'application/octet-stream' }));
       res.end(body);
     },
@@ -771,6 +804,10 @@ function handle(req, res) {
       });
       return sendJson(res, 200, out);
     }
+    if (req.url.indexOf('/shutdown') === 0) {
+      sendJson(res, 200, { stopping: RELAY_VERSION });
+      return setTimeout(shutdown, 100);
+    }
     if (req.url.indexOf('/proxy?') === 0) return serveProxy(req, res);
     var info = parseUdpPath(req.url, 'info');
     if (info) return describe(info, res);
@@ -792,15 +829,37 @@ function handle(req, res) {
 }
 
 var server = http.createServer(handle);
+var listenTries = 0;
+function listen() {
+  server.listen(PORT, '127.0.0.1', function () {
+    if (typeof console !== 'undefined') console.log('[init7tv relay] ' + RELAY_VERSION + ' listening on 127.0.0.1:' + PORT + ' (node ' + process.version + ')');
+  });
+}
 server.on('error', function (e) {
-  // EADDRINUSE: a relay from an earlier launch of the module is still running in TizenBrew's service
-  // and keeps serving; nothing to do.
   stats.lastError = String(e);
   if (typeof console !== 'undefined') console.log('[init7tv relay] ' + e);
+  // A relay from an earlier launch (maybe an older version) still holds the port in TizenBrew's service:
+  // ask it to step down (relays from 0.1.2 on understand /shutdown), then take over.
+  if (e && e.code === 'EADDRINUSE' && listenTries++ < 5) {
+    http.get({ host: '127.0.0.1', port: PORT, path: '/shutdown?from=' + RELAY_VERSION }, function (r) {
+      r.resume();
+    }).on('error', function () {});
+    setTimeout(listen, 1500);
+  }
 });
-server.listen(PORT, '127.0.0.1', function () {
-  if (typeof console !== 'undefined') console.log('[init7tv relay] listening on 127.0.0.1:' + PORT + ' (node ' + process.version + ')');
-});
+listen();
+
+// Stops this relay so that a newer one can take the port.
+function shutdown() {
+  values(feeds).forEach(function (f) {
+    closeFeed(f, 'relay replaced');
+  });
+  try {
+    server.close();
+  } catch (e) {
+    // not listening
+  }
+}
 
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {

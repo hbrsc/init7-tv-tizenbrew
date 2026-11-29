@@ -6,6 +6,7 @@ const WAIT_MS = 15000;
 let up = false;
 let probing = null;
 let lastError = '';
+let node = ''; // Node.js version of TizenBrew's service, from /stats
 // Set by api.js once the page cannot reach Init7 itself: CORS, or TLS (api.tv.init7.net chains to
 // ISRG Root X2, which a 2019 Tizen TV does not trust). From then on everything Init7 goes through the relay:
 // API, logos and HLS playback.
@@ -16,6 +17,12 @@ function probeOnce() {
     (r) => {
       if (!r.ok) throw new Error('HTTP ' + r.status);
       up = true;
+      return r.json().then(
+        (s) => {
+          node = (s.node || '') + (s.version ? ', Relay ' + s.version : ', Relay alt');
+        },
+        () => {},
+      );
     },
     (e) => {
       lastError = String((e && e.message) || e);
@@ -60,6 +67,7 @@ export const relay = {
   },
   usingRelay: () => viaRelay,
   lastError: () => lastError,
+  node: () => node,
   // With `audioPid`, the relay delivers only that audio track.
   url: (group, audioPid) => RELAY_BASE + '/udp/' + group + (audioPid ? '?audio=' + audioPid : ''),
   // An HLS channel as one MPEG-TS stream fetched by the relay; `track` > 0 keeps only that audio track.

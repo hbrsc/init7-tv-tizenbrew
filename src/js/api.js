@@ -17,8 +17,22 @@ function fetchWithTimeout(url, options, read) {
     const timer = setTimeout(() => reject(new Error('timeout: ' + url)), TIMEOUT_MS);
     fetch(url, options)
       .then((r) => {
-        if (!r.ok) throw new Error('HTTP ' + r.status);
-        return read(r);
+        if (r.ok) return read(r);
+        // The relay explains its failures as { error } in the body: keep that for the on-screen diagnosis.
+        return r.text().then(
+          (t) => {
+            let detail = '';
+            try {
+              detail = JSON.parse(t).error || '';
+            } catch (e) {
+              detail = '';
+            }
+            throw new Error('HTTP ' + r.status + (detail ? ' – ' + detail : ''));
+          },
+          () => {
+            throw new Error('HTTP ' + r.status);
+          },
+        );
       })
       .then(
         (v) => {

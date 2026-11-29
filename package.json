@@ -1,6 +1,6 @@
 {
   "name": "init7-tv-tizenbrew",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Init7 TV7 (IPTV) für Samsung Tizen TVs via TizenBrew. Inoffizielle Portierung von init7-tv-webos.",
   "packageType": "app",
   "appName": "TV7 (Init7)",

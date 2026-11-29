@@ -1,7 +1,7 @@
-// TV for Init7 (TizenBrew) 0.1.1 - built by tools/build.ps1 from src/js. Do not edit.
+// TV for Init7 (TizenBrew) 0.1.2 - built by tools/build.ps1 from src/js. Do not edit.
 (function () {
 'use strict';
-var __APP_VERSION__ = '0.1.1';
+var __APP_VERSION__ = '0.1.2';
 var __m = {};
 // ---- polyfills.js ----
 __m['polyfills'] = (function () {
@@ -67,6 +67,7 @@ const WAIT_MS = 15000;
 let up = false;
 let probing = null;
 let lastError = '';
+let node = ''; // Node.js version of TizenBrew's service, from /stats
 // Set by api.js once the page cannot reach Init7 itself: CORS, or TLS (api.tv.init7.net chains to
 // ISRG Root X2, which a 2019 Tizen TV does not trust). From then on everything Init7 goes through the relay:
 // API, logos and HLS playback.
@@ -77,6 +78,12 @@ function probeOnce() {
     (r) => {
       if (!r.ok) throw new Error('HTTP ' + r.status);
       up = true;
+      return r.json().then(
+        (s) => {
+          node = (s.node || '') + (s.version ? ', Relay ' + s.version : ', Relay alt');
+        },
+        () => {},
+      );
     },
     (e) => {
       lastError = String((e && e.message) || e);
@@ -121,6 +128,7 @@ const relay = {
   },
   usingRelay: () => viaRelay,
   lastError: () => lastError,
+  node: () => node,
   // With `audioPid`, the relay delivers only that audio track.
   url: (group, audioPid) => RELAY_BASE + '/udp/' + group + (audioPid ? '?audio=' + audioPid : ''),
   // An HLS channel as one MPEG-TS stream fetched by the relay; `track` > 0 keeps only that audio track.
@@ -154,8 +162,22 @@ function fetchWithTimeout(url, options, read) {
     const timer = setTimeout(() => reject(new Error('timeout: ' + url)), TIMEOUT_MS);
     fetch(url, options)
       .then((r) => {
-        if (!r.ok) throw new Error('HTTP ' + r.status);
-        return read(r);
+        if (r.ok) return read(r);
+        // The relay explains its failures as { error } in the body: keep that for the on-screen diagnosis.
+        return r.text().then(
+          (t) => {
+            let detail = '';
+            try {
+              detail = JSON.parse(t).error || '';
+            } catch (e) {
+              detail = '';
+            }
+            throw new Error('HTTP ' + r.status + (detail ? ' – ' + detail : ''));
+          },
+          () => {
+            throw new Error('HTTP ' + r.status);
+          },
+        );
       })
       .then(
         (v) => {
@@ -2005,7 +2027,7 @@ async function start() {
       'Init7 TV nicht erreichbar, neuer Versuch in 10 s …\n\n' +
         'Fehler: ' + String((e && e.message) || e) + '\n' +
         'Direkt: ' + (apiDiag.direct || '–') + '\n' +
-        'Relay: ' + (relay.available() ? 'läuft' : 'nicht erreichbar' + (relay.lastError() ? ' (' + relay.lastError() + ')' : '')) +
+        'Relay: ' + (relay.available() ? 'läuft' + (relay.node() ? ' (Node ' + relay.node() + ')' : '') : 'nicht erreichbar' + (relay.lastError() ? ' (' + relay.lastError() + ')' : '')) +
         (apiDiag.proxy ? '\nÜber Relay: ' + apiDiag.proxy : '') +
         '\nVersion ' + APP_VERSION,
     );
