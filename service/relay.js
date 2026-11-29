@@ -90,7 +90,7 @@ var PROXY_MAX = 16 * 1024 * 1024;
 
 var hlsAgent = new https.Agent({ keepAlive: true, ca: INIT7_CA });
 var hlsCache = {}; // URL -> { waiters } while loading, then { body, finalUrl } until the TTL ends
-var RELAY_VERSION = '0.1.3';
+var RELAY_VERSION = '0.1.4';
 var stats = { started: Date.now(), version: RELAY_VERSION, node: process.version, clients: 0, requests: 0, packets: 0, bytes: 0, dropped: 0, lastError: null };
 
 // Debug log, readable at /log (also from the LAN on DEBUG_PORT while the TV port is being debugged).
@@ -271,7 +271,7 @@ function audioStreams(pmt) {
       var tag = pmt[d];
       var b = view(pmt, d + 2, d + 2 + pmt[d + 1]);
       if (tag === 0x0a && b.length >= 4) {
-        s.lang = b.toString('latin1', 0, 3);
+        s.lang = b.toString('binary', 0, 3);
         s.purpose = s.purpose || ISO639_AUDIO_TYPE[b[3]] || null;
       } else if ((tag === 0x6a || tag === 0x7a) && b.length >= 2 && b[0] & 0x80) {
         s.codec = tag === 0x6a ? 'AC-3' : 'E-AC-3';
@@ -283,7 +283,7 @@ function audioStreams(pmt) {
         s.codec = 'AAC';
       } else if (tag === 0x7f && b[0] === 0x06 && b.length >= 2) {
         s.purpose = SUPPLEMENTARY_EDITORIAL[(b[1] >> 2) & 0x1f] || s.purpose;
-        if (b[1] & 0x01 && b.length >= 5) s.lang = b.toString('latin1', 2, 5);
+        if (b[1] & 0x01 && b.length >= 5) s.lang = b.toString('binary', 2, 5);
       }
     }
     if (s.codec) out.push(s);

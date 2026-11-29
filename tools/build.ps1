@@ -79,5 +79,7 @@ foreach ($name in $order) {
 New-Item -ItemType Directory -Force (Join-Path $out 'css') | Out-Null
 [IO.File]::WriteAllText((Join-Path $out 'app.js'), $sb.ToString(), $utf8)
 Copy-Item (Join-Path $src 'css\app.css') (Join-Path $out 'css\app.css') -Force
-Copy-Item (Join-Path $src 'index.html') (Join-Path $out 'index.html') -Force
+$html = [IO.File]::ReadAllText((Join-Path $src 'index.html'), $utf8)
+$html = $html.Replace('src="app.js"', "src=`"app.js?v=$($pkg.version)`"").Replace('href="css/app.css"', "href=`"css/app.css?v=$($pkg.version)`"")
+[IO.File]::WriteAllText((Join-Path $out 'index.html'), $html, $utf8)
 Write-Host "Built app/ ($($order.Count) modules: $([string]::Join(', ', $order)))"

@@ -226,13 +226,31 @@ video.addEventListener('error', () => scheduleRetry('error'), true);
 video.addEventListener('ended', () => scheduleRetry('ended'));
 
 // Stall watchdog: a live stream whose clock stops advancing gets reloaded.
+// Tizen's player keeps currentTime at 0 for live HLS (seen in the TV log), so the clock is only trusted once
+// it has moved; otherwise a stream counts as stalled only while the player reports waiting/stalled.
+let clockWorks = false;
+let waitingSince = 0;
+['waiting', 'stalled'].forEach((ev) =>
+  video.addEventListener(ev, () => {
+    if (!waitingSince) waitingSince = Date.now();
+  }),
+);
+['playing', 'timeupdate', 'loadstart'].forEach((ev) =>
+  video.addEventListener(ev, () => {
+    waitingSince = 0;
+  }),
+);
 setInterval(() => {
   if (!channel || retryTimer || document.hidden) return;
   if (video.currentTime !== lastTime) {
+    if (lastTime > 0 || video.currentTime > 0) clockWorks = true;
     lastTime = video.currentTime;
     stuckTicks = 0;
-  } else if (++stuckTicks >= 4) {
+  } else if (clockWorks && !video.paused && ++stuckTicks >= 4) {
     scheduleRetry('stalled');
+  } else if (!clockWorks && waitingSince && Date.now() - waitingSince > 12000) {
+    waitingSince = 0;
+    scheduleRetry('stalled (waiting)');
   }
 }, 3000);
 
