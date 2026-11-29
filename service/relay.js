@@ -90,7 +90,7 @@ var PROXY_MAX = 16 * 1024 * 1024;
 
 var hlsAgent = new https.Agent({ keepAlive: true, ca: INIT7_CA });
 var hlsCache = {}; // URL -> { waiters } while loading, then { body, finalUrl } until the TTL ends
-var RELAY_VERSION = '0.1.9';
+var RELAY_VERSION = '0.1.10';
 var stats = { started: Date.now(), version: RELAY_VERSION, node: process.version, clients: 0, requests: 0, packets: 0, bytes: 0, dropped: 0, lastError: null };
 
 // Debug log, readable at /log (also from the LAN on DEBUG_PORT while the TV port is being debugged).
@@ -564,6 +564,7 @@ function serveUdp(target, req, res) {
 // app switches channels: it waits, sometimes ~50 s, and blocks the new channel (and the app) meanwhile. So
 // the app calls /stop before switching, which cuts every open stream from this side.
 var activeStreams = [];
+var minGen = 0;
 function trackStream(name, cut) {
   var entry = { name: name, cut: cut };
   activeStreams.push(entry);
@@ -997,9 +998,19 @@ function handle(req, res) {
       return sendJson(res, 200, out);
     }
     if (req.url === '/stop' || req.url.indexOf('/stop?') === 0) {
+      // gen: the app's stream generation. Older streams (Tizen's player reconnecting to a channel the app
+      // already left, seen in the TV log) are refused from now on.
+      var sg = /[?&]gen=(\d+)/.exec(req.url);
+      if (sg) minGen = Math.max(minGen, Number(sg[1]));
       var n = stopStreams();
-      if (n) log('stop: cut ' + n + ' open stream(s)');
+      if (n) log('stop: cut ' + n + ' open stream(s), gen ' + minGen);
       return sendJson(res, 200, { stopped: n });
+    }
+    var rg = /[?&]gen=(\d+)/.exec(req.url);
+    if (rg && Number(rg[1]) < minGen && /^\/(udp\/|hls\?)/.test(req.url)) {
+      log('refused stale stream (gen ' + rg[1] + ' < ' + minGen + ') ' + req.url.slice(0, 60));
+      res.writeHead(410, CORS);
+      return res.end();
     }
     if (req.url.indexOf('/shutdown') === 0) {
       sendJson(res, 200, { stopping: RELAY_VERSION });

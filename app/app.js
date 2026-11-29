@@ -1,7 +1,7 @@
-// TV for Init7 (TizenBrew) 0.1.9 - built by tools/build.ps1 from src/js. Do not edit.
+// TV for Init7 (TizenBrew) 0.1.10 - built by tools/build.ps1 from src/js. Do not edit.
 (function () {
 'use strict';
-var __APP_VERSION__ = '0.1.9';
+var __APP_VERSION__ = '0.1.10';
 var __m = {};
 // ---- polyfills.js ----
 __m['polyfills'] = (function () {
@@ -931,7 +931,7 @@ function attach(url, type) {
   audioIndex = 0;
   const token = ++attachToken;
   if (!relayStreamOpen) {
-    attachNow(url, type);
+    attachNow(url, type, token);
     return;
   }
   relayStreamOpen = false;
@@ -939,13 +939,15 @@ function attach(url, type) {
   const go = () => {
     if (done) return;
     done = true;
-    if (token === attachToken) attachNow(url, type);
+    if (token === attachToken) attachNow(url, type, token);
   };
-  fetch(RELAY_BASE + '/stop', { cache: 'no-store' }).then(go, go);
+  fetch(RELAY_BASE + '/stop?gen=' + token, { cache: 'no-store' }).then(go, go);
   setTimeout(go, 600);
 }
 
-function attachNow(url, type) {
+function attachNow(url, type, gen) {
+  // The generation lets the relay refuse the player's reconnects to a stream the app has already left.
+  if (isRelayStream(url)) url += (url.indexOf('?') < 0 ? '?' : '&') + 'gen=' + gen;
   relayStreamOpen = isRelayStream(url);
   video.pause();
   while (video.firstChild) video.removeChild(video.firstChild);
