@@ -1,7 +1,7 @@
-// TV for Init7 (TizenBrew) 0.1.4 - built by tools/build.ps1 from src/js. Do not edit.
+// TV for Init7 (TizenBrew) 0.1.5 - built by tools/build.ps1 from src/js. Do not edit.
 (function () {
 'use strict';
-var __APP_VERSION__ = '0.1.4';
+var __APP_VERSION__ = '0.1.5';
 var __m = {};
 // ---- polyfills.js ----
 __m['polyfills'] = (function () {
@@ -1133,6 +1133,8 @@ function report(what) {
   const msg =
     what + ' ch=' + (channel ? channel.num + ' ' + channel.name : '-') + ' t=' + (video.currentTime || 0).toFixed(1) +
     ' buf=' + buf + ' rs=' + video.readyState + ' ns=' + video.networkState + err +
+    ' vid=' + video.videoWidth + 'x' + video.videoHeight + ' box=' + video.clientWidth + 'x' + video.clientHeight +
+    ' win=' + window.innerWidth + 'x' + window.innerHeight + '@' + window.devicePixelRatio +
     ' src=' + String(video.currentSrc || '').slice(0, 80);
   fetch(RELAY_BASE + '/clientlog?m=' + encodeURIComponent(msg)).catch(() => {});
 }
@@ -1762,7 +1764,7 @@ const { api, apiDiag } = __m['api'];
 const { banner } = __m['banner'];
 const { buildLineup, channels } = __m['channels'];
 const { chlist } = __m['chlist'];
-const { APP_VERSION, DEFAULT_LANG_ORDER } = __m['config'];
+const { APP_VERSION, DEFAULT_LANG_ORDER, RELAY_BASE } = __m['config'];
 const { epg } = __m['epg'];
 const { guide } = __m['guide'];
 const { menu } = __m['menu'];
@@ -2098,6 +2100,22 @@ setInterval(() => {
 window.App = { version: APP_VERSION, player, channels, epg, settings, keyLog, tune };
 
 start();
+
+// Debug: errors and keys to the relay log (readable from the LAN at http://<tv-ip>:8078/log).
+function remoteLog(msg) {
+  if (relay.available()) fetch(RELAY_BASE + '/clientlog?m=' + encodeURIComponent(msg)).catch(() => {});
+}
+window.addEventListener('error', (e) => remoteLog('JS error: ' + e.message + ' @' + e.filename + ':' + e.lineno));
+window.addEventListener('unhandledrejection', (e) => remoteLog('unhandled rejection: ' + String(e.reason && (e.reason.stack || e.reason))));
+document.addEventListener(
+  'keydown',
+  (e) =>
+    remoteLog(
+      'key ' + e.keyCode + ' list=' + chlist.visible() + ' guide=' + guide.visible() + ' menu=' + menu.visible() +
+        ' banner=' + banner.visible(),
+    ),
+  true,
+);
 return {  };
 })();
 })();

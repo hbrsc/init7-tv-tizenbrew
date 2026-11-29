@@ -5,7 +5,7 @@ import { api, apiDiag } from './api.js';
 import { banner } from './banner.js';
 import { buildLineup, channels } from './channels.js';
 import { chlist } from './chlist.js';
-import { APP_VERSION, DEFAULT_LANG_ORDER } from './config.js';
+import { APP_VERSION, DEFAULT_LANG_ORDER, RELAY_BASE } from './config.js';
 import { epg } from './epg.js';
 import { guide } from './guide.js';
 import { menu } from './menu.js';
@@ -341,3 +341,19 @@ setInterval(() => {
 window.App = { version: APP_VERSION, player, channels, epg, settings, keyLog, tune };
 
 start();
+
+// Debug: errors and keys to the relay log (readable from the LAN at http://<tv-ip>:8078/log).
+function remoteLog(msg) {
+  if (relay.available()) fetch(RELAY_BASE + '/clientlog?m=' + encodeURIComponent(msg)).catch(() => {});
+}
+window.addEventListener('error', (e) => remoteLog('JS error: ' + e.message + ' @' + e.filename + ':' + e.lineno));
+window.addEventListener('unhandledrejection', (e) => remoteLog('unhandled rejection: ' + String(e.reason && (e.reason.stack || e.reason))));
+document.addEventListener(
+  'keydown',
+  (e) =>
+    remoteLog(
+      'key ' + e.keyCode + ' list=' + chlist.visible() + ' guide=' + guide.visible() + ' menu=' + menu.visible() +
+        ' banner=' + banner.visible(),
+    ),
+  true,
+);

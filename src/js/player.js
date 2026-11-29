@@ -302,6 +302,8 @@ function report(what) {
   const msg =
     what + ' ch=' + (channel ? channel.num + ' ' + channel.name : '-') + ' t=' + (video.currentTime || 0).toFixed(1) +
     ' buf=' + buf + ' rs=' + video.readyState + ' ns=' + video.networkState + err +
+    ' vid=' + video.videoWidth + 'x' + video.videoHeight + ' box=' + video.clientWidth + 'x' + video.clientHeight +
+    ' win=' + window.innerWidth + 'x' + window.innerHeight + '@' + window.devicePixelRatio +
     ' src=' + String(video.currentSrc || '').slice(0, 80);
   fetch(RELAY_BASE + '/clientlog?m=' + encodeURIComponent(msg)).catch(() => {});
 }

@@ -90,7 +90,7 @@ var PROXY_MAX = 16 * 1024 * 1024;
 
 var hlsAgent = new https.Agent({ keepAlive: true, ca: INIT7_CA });
 var hlsCache = {}; // URL -> { waiters } while loading, then { body, finalUrl } until the TTL ends
-var RELAY_VERSION = '0.1.4';
+var RELAY_VERSION = '0.1.5';
 var stats = { started: Date.now(), version: RELAY_VERSION, node: process.version, clients: 0, requests: 0, packets: 0, bytes: 0, dropped: 0, lastError: null };
 
 // Debug log, readable at /log (also from the LAN on DEBUG_PORT while the TV port is being debugged).
@@ -98,7 +98,7 @@ var logs = [];
 function log(msg) {
   var d = new Date();
   logs.push(d.toTimeString().slice(0, 8) + '.' + ('00' + d.getMilliseconds()).slice(-3) + ' ' + msg);
-  if (logs.length > 400) logs.shift();
+  if (logs.length > 2000) logs.shift();
 }
 // An exception in a callback would otherwise kill TizenBrew's whole service (and with it this relay).
 if (!process.__init7RelayGuard) {
@@ -452,9 +452,16 @@ function openFeed(group, port) {
   var sock = dgram.createSocket({ type: 'udp4', reuseAddr: true });
   feed = { key: key, group: group, sock: sock, buffer: createStreamBuffer(BUFFER_MS, BUFFER_BYTES), clients: [], idle: null };
   feeds[key] = feed;
+  var opened = Date.now();
+  feed.packets = 0;
+  log('feed ' + key + ' join');
+  feed.check = setTimeout(function () {
+    log('feed ' + key + ': ' + feed.packets + ' packets after 4 s' + (feed.packets ? '' : ' (NO MULTICAST DATA)'));
+  }, 4000);
   sock.on('message', function (buf) {
     stats.packets++;
     stats.bytes += buf.length;
+    if (!feed.packets++) log('feed ' + key + ' first packet after ' + (Date.now() - opened) + ' ms');
     var data = payload(buf);
     feed.buffer.push(data, Date.now());
     feed.clients.slice().forEach(function (client) {
@@ -476,6 +483,8 @@ function closeFeed(feed, reason) {
   if (feeds[feed.key] !== feed) return;
   delete feeds[feed.key];
   clearTimeout(feed.idle);
+  clearTimeout(feed.check);
+  log('feed ' + feed.key + ' closed (' + (reason || 'idle') + '), ' + feed.packets + ' packets');
   try {
     feed.sock.dropMembership(feed.group);
   } catch (e) {
@@ -717,7 +726,8 @@ function serveSegment(req, res) {
       res.writeHead(200, headers(h));
       r.pipe(res);
       r.on('end', function () {
-        log('seg ' + name + ' done in ' + (Date.now() - t0) + ' ms');
+        var ms = Date.now() - t0;
+        if (ms > 2000) log('seg ' + name + ' slow: ' + ms + ' ms');
       });
     });
     up.setTimeout(HLS_TIMEOUT_MS, function () {
@@ -919,7 +929,7 @@ function describe(target, res) {
 
 function handle(req, res) {
   stats.requests++;
-  if (!/^\/(stats|log|clientlog)/.test(req.url)) log(req.method + ' ' + req.url.slice(0, 140) + ' from ' + (req.socket && req.socket.remoteAddress));
+  if (!/^\/(stats|log|clientlog|seg|m3u8)/.test(req.url)) log(req.method + ' ' + req.url.slice(0, 140) + ' from ' + (req.socket && req.socket.remoteAddress));
   try {
     if (req.url.indexOf('/clientlog?') === 0) {
       var m = '';
@@ -997,11 +1007,51 @@ server.on('error', function (e) {
 });
 listen();
 
+// GET /mcast-test?group=233.50.230.x (debug port only): joins the group for 3 s and reports what arrived.
+function mcastTest(req, res) {
+  var group = queryParams(req.url).group || '';
+  if (!/^233\.50\.230\.\d{1,3}$/.test(group)) return sendJson(res, 400, { error: 'group must be 233.50.230.x' });
+  var sock = dgram.createSocket({ type: 'udp4', reuseAddr: true });
+  var n = 0;
+  var bytes = 0;
+  var first = null;
+  var t0 = Date.now();
+  var result = { group: group };
+  sock.on('message', function (buf) {
+    if (!n++) first = Date.now() - t0;
+    bytes += buf.length;
+  });
+  sock.on('error', function (e) {
+    result.error = errText(e);
+  });
+  joinGroup(sock, group, 5000, function (e) {
+    result.joinError = errText(e);
+  });
+  setTimeout(function () {
+    try {
+      sock.dropMembership(group);
+    } catch (e) {
+      // never joined
+    }
+    try {
+      sock.close();
+    } catch (e) {
+      // closed
+    }
+    result.packets = n;
+    result.bytes = bytes;
+    result.firstPacketMs = first;
+    log('mcast-test ' + group + ': ' + n + ' packets');
+    sendJson(res, 200, result);
+  }, 3000);
+}
+
 // Read-only diagnostics from the home network (http://<tv-ip>:8078/log and /stats), for debugging the
 // port without a web inspector. Serves nothing else: no streams, no proxy.
 var DEBUG_PORT = 8078;
 var debugServer = http.createServer(function (req, res) {
   if (req.url === '/log' || req.url === '/stats') return handle(req, res);
+  if (req.url.indexOf('/mcast-test?') === 0) return mcastTest(req, res);
   res.writeHead(404, CORS);
   res.end();
 });
