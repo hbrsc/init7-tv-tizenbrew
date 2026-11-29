@@ -55,7 +55,7 @@ Diese Punkte konnten ohne TV nicht geprüft werden:
 Diagnose auf dem TV: `http://127.0.0.1:8077/stats` zeigt Node-Version, offene Multicast-Feeds und den
 letzten Fehler (z. B. über den TizenBrew-Debug-Modus / Remote-Inspector).
 
-## Installation (sobald das Repo veröffentlicht ist)
+## Installation
 
 1. TizenBrew auf dem TV öffnen, **grüne Taste** → Modul hinzufügen.
 2. Eingeben: `gh/hbrsc/init7-tv-tizenbrew` (oder bei npm-Veröffentlichung den Paketnamen).
