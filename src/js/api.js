@@ -9,7 +9,6 @@ import { relay } from './relay.js';
 
 // A request that never answers would otherwise hang for good (and with it the guide block it loads).
 const TIMEOUT_MS = 15000;
-let viaProxy = false;
 
 // fetch with a time limit that also covers reading the body; `read` turns the response into the result.
 // (No AbortController: Chromium 63 lacks it, so a timed-out request is only abandoned, not aborted.)
@@ -34,18 +33,30 @@ function fetchWithTimeout(url, options, read) {
   });
 }
 
+// Last errors, shown on screen when the start fails (no inspector needed to diagnose on the TV).
+export const apiDiag = { direct: '', proxy: '' };
+const msg = (e) => String((e && e.message) || e);
+
 async function request(url, options, read) {
-  if (!viaProxy) {
+  if (!relay.usingRelay()) {
     try {
       return await fetchWithTimeout(url, options, read);
     } catch (e) {
-      if (!(e instanceof TypeError)) throw e; // HTTP errors and timeouts are real failures
-      console.warn('[init7tv] direct request blocked, switching to the relay proxy', e);
-      viaProxy = true;
+      // An HTTP status is a real answer from Init7. Anything else (CORS, TLS, timeout) means the page
+      // can't reach Init7 itself: switch to the relay for good.
+      if (/^HTTP /.test(msg(e))) throw e;
+      apiDiag.direct = msg(e);
+      console.warn('[init7tv] direct request failed, switching to the relay', e);
+      relay.useRelay();
     }
   }
-  await relay.ready();
-  return fetchWithTimeout(relay.proxyUrl(url), options, read);
+  try {
+    await relay.ready();
+    return await fetchWithTimeout(relay.proxyUrl(url), options, read);
+  } catch (e) {
+    apiDiag.proxy = msg(e);
+    throw e;
+  }
 }
 
 const query = (params) =>

@@ -1,4 +1,5 @@
 // Channel info banner: logo, now/next, progress. Expanded mode adds the description.
+import { relay } from './relay.js';
 import { channels } from './channels.js';
 import { creditsText, metaParts } from './details.js';
 import { epg } from './epg.js';
@@ -29,7 +30,7 @@ function render() {
 
   root.innerHTML = `
     <div class="b-head">
-      <div class="logo"><img src="${esc(channel.logo)}" alt=""></div>
+      <div class="logo"><img src="${esc(relay.logoUrl(channel.logo))}" alt=""></div>
       <div class="b-chan"><span class="b-num">${channel.num}</span><span class="b-name">${esc(channel.name)}</span>${fav}</div>
       <div class="b-clock">${hhmm(Date.now())}</div>
     </div>

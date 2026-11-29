@@ -1,7 +1,7 @@
 import './polyfills.js';
 // App entry point: startup, live-TV key handling, number entry, toasts and status messages.
 import { actions } from './actions.js';
-import { api } from './api.js';
+import { api, apiDiag } from './api.js';
 import { banner } from './banner.js';
 import { buildLineup, channels } from './channels.js';
 import { chlist } from './chlist.js';
@@ -308,7 +308,15 @@ async function start() {
     await lineup;
   } catch (e) {
     console.warn('[init7tv] start failed', e);
-    if (!player.current()) status.show('Init7 TV server not reachable.\nRetrying…');
+    // Details on screen: on the TV there is usually no inspector to read the console.
+    status.show(
+      'Init7 TV nicht erreichbar, neuer Versuch in 10 s …\n\n' +
+        'Fehler: ' + String((e && e.message) || e) + '\n' +
+        'Direkt: ' + (apiDiag.direct || '–') + '\n' +
+        'Relay: ' + (relay.available() ? 'läuft' : 'nicht erreichbar' + (relay.lastError() ? ' (' + relay.lastError() + ')' : '')) +
+        (apiDiag.proxy ? '\nÜber Relay: ' + apiDiag.proxy : '') +
+        '\nVersion ' + APP_VERSION,
+    );
     setTimeout(start, 10000);
     return;
   }

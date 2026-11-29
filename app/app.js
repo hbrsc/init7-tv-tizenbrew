@@ -1,7 +1,7 @@
-// TV for Init7 (TizenBrew) 0.1.0 - built by tools/build.ps1 from src/js. Do not edit.
+// TV for Init7 (TizenBrew) 0.1.1 - built by tools/build.ps1 from src/js. Do not edit.
 (function () {
 'use strict';
-var __APP_VERSION__ = '0.1.0';
+var __APP_VERSION__ = '0.1.1';
 var __m = {};
 // ---- polyfills.js ----
 __m['polyfills'] = (function () {
@@ -63,15 +63,26 @@ __m['relay'] = (function () {
 // when the module is launched. The app finds it by polling /stats; there is no Luna bus on Tizen.
 const { RELAY_BASE } = __m['config'];
 
-const WAIT_MS = 8000;
+const WAIT_MS = 15000;
 let up = false;
 let probing = null;
+let lastError = '';
+// Set by api.js once the page cannot reach Init7 itself: CORS, or TLS (api.tv.init7.net chains to
+// ISRG Root X2, which a 2019 Tizen TV does not trust). From then on everything Init7 goes through the relay:
+// API, logos and HLS playback.
+let viaRelay = false;
 
 function probeOnce() {
-  return fetch(RELAY_BASE + '/stats', { cache: 'no-store' }).then((r) => {
-    if (!r.ok) throw new Error('HTTP ' + r.status);
-    up = true;
-  });
+  return fetch(RELAY_BASE + '/stats', { cache: 'no-store' }).then(
+    (r) => {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      up = true;
+    },
+    (e) => {
+      lastError = String((e && e.message) || e);
+      throw e;
+    },
+  );
 }
 
 // Polls until the relay answers or WAIT_MS pass. Resolves when it is up, rejects otherwise.
@@ -82,7 +93,8 @@ function probe() {
   probing = new Promise((resolve, reject) => {
     const attempt = () =>
       probeOnce().then(resolve, () => {
-        if (Date.now() - started > WAIT_MS) reject(new Error('relay service not available'));
+        if (Date.now() - started > WAIT_MS)
+          reject(new Error('Relay-Dienst nicht erreichbar (' + (lastError || 'keine Antwort') + ')'));
         else setTimeout(attempt, 500);
       });
     attempt();
@@ -98,17 +110,26 @@ function probe() {
   return probing;
 }
 
+const isInit7 = (url) => /^https:\/\/([a-z0-9-]+\.)*init7\.net\//i.test(url || '');
+
 const relay = {
   start: () => probe().catch(() => {}),
   ready: probe,
   available: () => up,
+  useRelay() {
+    viaRelay = true;
+  },
+  usingRelay: () => viaRelay,
+  lastError: () => lastError,
   // With `audioPid`, the relay delivers only that audio track.
   url: (group, audioPid) => RELAY_BASE + '/udp/' + group + (audioPid ? '?audio=' + audioPid : ''),
-  // An HLS channel with only audio track `track` (index in the stream), fetched and filtered by the relay.
+  // An HLS channel as one MPEG-TS stream fetched by the relay; `track` > 0 keeps only that audio track.
   hlsUrl: (playlist, track) => RELAY_BASE + '/hls?track=' + track + '&url=' + encodeURIComponent(playlist),
   infoUrl: (group) => RELAY_BASE + '/info/' + group,
-  // Init7 API requests through the relay, for when the page may not fetch them itself (CORS).
+  // Init7 API requests through the relay, for when the page may not fetch them itself.
   proxyUrl: (url) => RELAY_BASE + '/proxy?url=' + encodeURIComponent(url),
+  // Channel logos come from api.tv.init7.net as well, so they need the relay in the same cases.
+  logoUrl: (url) => (viaRelay && isInit7(url) ? RELAY_BASE + '/proxy?url=' + encodeURIComponent(url) : url || ''),
 };
 return { relay };
 })();
@@ -125,7 +146,6 @@ const { relay } = __m['relay'];
 
 // A request that never answers would otherwise hang for good (and with it the guide block it loads).
 const TIMEOUT_MS = 15000;
-let viaProxy = false;
 
 // fetch with a time limit that also covers reading the body; `read` turns the response into the result.
 // (No AbortController: Chromium 63 lacks it, so a timed-out request is only abandoned, not aborted.)
@@ -150,18 +170,30 @@ function fetchWithTimeout(url, options, read) {
   });
 }
 
+// Last errors, shown on screen when the start fails (no inspector needed to diagnose on the TV).
+const apiDiag = { direct: '', proxy: '' };
+const msg = (e) => String((e && e.message) || e);
+
 async function request(url, options, read) {
-  if (!viaProxy) {
+  if (!relay.usingRelay()) {
     try {
       return await fetchWithTimeout(url, options, read);
     } catch (e) {
-      if (!(e instanceof TypeError)) throw e; // HTTP errors and timeouts are real failures
-      console.warn('[init7tv] direct request blocked, switching to the relay proxy', e);
-      viaProxy = true;
+      // An HTTP status is a real answer from Init7. Anything else (CORS, TLS, timeout) means the page
+      // can't reach Init7 itself: switch to the relay for good.
+      if (/^HTTP /.test(msg(e))) throw e;
+      apiDiag.direct = msg(e);
+      console.warn('[init7tv] direct request failed, switching to the relay', e);
+      relay.useRelay();
     }
   }
-  await relay.ready();
-  return fetchWithTimeout(relay.proxyUrl(url), options, read);
+  try {
+    await relay.ready();
+    return await fetchWithTimeout(relay.proxyUrl(url), options, read);
+  } catch (e) {
+    apiDiag.proxy = msg(e);
+    throw e;
+  }
 }
 
 const query = (params) =>
@@ -212,7 +244,7 @@ const api = {
       ),
     ).then(([mc, hls]) => ({ mc, hls })),
 };
-return { api };
+return { apiDiag, api };
 })();
 // ---- settings.js ----
 __m['settings'] = (function () {
@@ -625,6 +657,7 @@ return { KEY, KEY_ALIASES, esc, hhmm, day, progress, langName, isRealLanguage };
 // ---- banner.js ----
 __m['banner'] = (function () {
 // Channel info banner: logo, now/next, progress. Expanded mode adds the description.
+const { relay } = __m['relay'];
 const { channels } = __m['channels'];
 const { creditsText, metaParts } = __m['details'];
 const { epg } = __m['epg'];
@@ -655,7 +688,7 @@ function render() {
 
   root.innerHTML = `
     <div class="b-head">
-      <div class="logo"><img src="${esc(channel.logo)}" alt=""></div>
+      <div class="logo"><img src="${esc(relay.logoUrl(channel.logo))}" alt=""></div>
       <div class="b-chan"><span class="b-num">${channel.num}</span><span class="b-name">${esc(channel.name)}</span>${fav}</div>
       <div class="b-clock">${hhmm(Date.now())}</div>
     </div>
@@ -837,9 +870,11 @@ function attach(url, type) {
 function load() {
   const ch = channel;
   const want = pendingAudio !== null ? pendingAudio : 0;
-  const viaHls = want > 0 && hlsFilter(ch);
-  const pid = !viaHls && want > 0 && trackInfo && trackInfo[want] ? trackInfo[want].pid : null;
-  filteredIndex = viaHls || pid ? want : null;
+  const filtered = want > 0 && hlsFilter(ch);
+  const pid = !filtered && want > 0 && trackInfo && trackInfo[want] ? trackInfo[want].pid : null;
+  // Tizen: when the TV can't reach Init7 itself (TLS), HLS channels also come through the relay.
+  const viaHls = filtered || (!!ch.hls && !pid && relay.usingRelay());
+  filteredIndex = filtered || pid ? want : null;
   if (ch.hls && !viaHls && !pid) {
     attach(ch.hls, 'application/vnd.apple.mpegurl');
     return;
@@ -1047,6 +1082,7 @@ return { player };
 // ---- chlist.js ----
 __m['chlist'] = (function () {
 // Channel list overlay with filter tabs: all, favourites and language groups (M3U group-title).
+const { relay } = __m['relay'];
 const { actions } = __m['actions'];
 const { channels } = __m['channels'];
 const { epg } = __m['epg'];
@@ -1100,7 +1136,7 @@ function render() {
       return `
         <div class="cl-row${cls}" data-i="${i}">
           <span class="cl-num">${c.num}</span>
-          <span class="logo"><img src="${esc(c.logo)}" alt=""></span>
+          <span class="logo"><img src="${esc(relay.logoUrl(c.logo))}" alt=""></span>
           <span class="cl-text">
             <span class="cl-name">${esc(c.name)}${channels.isFav(c.id) ? ' <span class="fav">★</span>' : ''}</span>
             <span class="cl-now">${now ? esc(now.title) : '&nbsp;'}</span>
@@ -1224,6 +1260,7 @@ return { chlist };
 // ---- guide.js ----
 __m['guide'] = (function () {
 // Full-screen programme guide grid with the live picture as picture-in-picture.
+const { relay } = __m['relay'];
 const { actions } = __m['actions'];
 const { channels } = __m['channels'];
 const { creditsText, metaParts } = __m['details'];
@@ -1308,7 +1345,7 @@ function renderGrid() {
       <div class="g-row${r === row ? ' active' : ''}" data-r="${r}">
         <div class="g-chan">
           <span class="num">${ch.num}</span>
-          <span class="logo"><img src="${esc(ch.logo)}" alt=""></span>
+          <span class="logo"><img src="${esc(relay.logoUrl(ch.logo))}" alt=""></span>
           <span class="name">${esc(ch.name)}</span>
         </div>
         <div class="g-line">`;
@@ -1656,7 +1693,7 @@ __m['main'] = (function () {
 /* import polyfills */
 // App entry point: startup, live-TV key handling, number entry, toasts and status messages.
 const { actions } = __m['actions'];
-const { api } = __m['api'];
+const { api, apiDiag } = __m['api'];
 const { banner } = __m['banner'];
 const { buildLineup, channels } = __m['channels'];
 const { chlist } = __m['chlist'];
@@ -1963,7 +2000,15 @@ async function start() {
     await lineup;
   } catch (e) {
     console.warn('[init7tv] start failed', e);
-    if (!player.current()) status.show('Init7 TV server not reachable.\nRetrying…');
+    // Details on screen: on the TV there is usually no inspector to read the console.
+    status.show(
+      'Init7 TV nicht erreichbar, neuer Versuch in 10 s …\n\n' +
+        'Fehler: ' + String((e && e.message) || e) + '\n' +
+        'Direkt: ' + (apiDiag.direct || '–') + '\n' +
+        'Relay: ' + (relay.available() ? 'läuft' : 'nicht erreichbar' + (relay.lastError() ? ' (' + relay.lastError() + ')' : '')) +
+        (apiDiag.proxy ? '\nÜber Relay: ' + apiDiag.proxy : '') +
+        '\nVersion ' + APP_VERSION,
+    );
     setTimeout(start, 10000);
     return;
   }

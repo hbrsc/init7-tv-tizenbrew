@@ -1,4 +1,5 @@
 // Full-screen programme guide grid with the live picture as picture-in-picture.
+import { relay } from './relay.js';
 import { actions } from './actions.js';
 import { channels } from './channels.js';
 import { creditsText, metaParts } from './details.js';
@@ -83,7 +84,7 @@ function renderGrid() {
       <div class="g-row${r === row ? ' active' : ''}" data-r="${r}">
         <div class="g-chan">
           <span class="num">${ch.num}</span>
-          <span class="logo"><img src="${esc(ch.logo)}" alt=""></span>
+          <span class="logo"><img src="${esc(relay.logoUrl(ch.logo))}" alt=""></span>
           <span class="name">${esc(ch.name)}</span>
         </div>
         <div class="g-line">`;

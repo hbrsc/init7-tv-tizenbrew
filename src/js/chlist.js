@@ -1,4 +1,5 @@
 // Channel list overlay with filter tabs: all, favourites and language groups (M3U group-title).
+import { relay } from './relay.js';
 import { actions } from './actions.js';
 import { channels } from './channels.js';
 import { epg } from './epg.js';
@@ -52,7 +53,7 @@ function render() {
       return `
         <div class="cl-row${cls}" data-i="${i}">
           <span class="cl-num">${c.num}</span>
-          <span class="logo"><img src="${esc(c.logo)}" alt=""></span>
+          <span class="logo"><img src="${esc(relay.logoUrl(c.logo))}" alt=""></span>
           <span class="cl-text">
             <span class="cl-name">${esc(c.name)}${channels.isFav(c.id) ? ' <span class="fav">★</span>' : ''}</span>
             <span class="cl-now">${now ? esc(now.title) : '&nbsp;'}</span>

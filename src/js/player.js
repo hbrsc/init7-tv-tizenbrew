@@ -63,9 +63,11 @@ function attach(url, type) {
 function load() {
   const ch = channel;
   const want = pendingAudio !== null ? pendingAudio : 0;
-  const viaHls = want > 0 && hlsFilter(ch);
-  const pid = !viaHls && want > 0 && trackInfo && trackInfo[want] ? trackInfo[want].pid : null;
-  filteredIndex = viaHls || pid ? want : null;
+  const filtered = want > 0 && hlsFilter(ch);
+  const pid = !filtered && want > 0 && trackInfo && trackInfo[want] ? trackInfo[want].pid : null;
+  // Tizen: when the TV can't reach Init7 itself (TLS), HLS channels also come through the relay.
+  const viaHls = filtered || (!!ch.hls && !pid && relay.usingRelay());
+  filteredIndex = filtered || pid ? want : null;
   if (ch.hls && !viaHls && !pid) {
     attach(ch.hls, 'application/vnd.apple.mpegurl');
     return;
