@@ -57,8 +57,8 @@ letzten Fehler (z. B. über den TizenBrew-Debug-Modus / Remote-Inspector).
 
 ## Installation
 
-1. TizenBrew auf dem TV öffnen, **grüne Taste** → Modul hinzufügen.
-2. Eingeben: `gh/hbrsc/init7-tv-tizenbrew` (oder bei npm-Veröffentlichung den Paketnamen).
+1. TizenBrew auf dem TV öffnen, **grüne Taste** → Modul-Manager → **„Add GitHub Module“** (nicht NPM).
+2. Eingeben: `hbrsc/init7-tv-tizenbrew` (ohne `gh/`, das setzt TizenBrew selbst davor).
 3. Zurück in die Modulliste, **TV7 (Init7)** starten.
 
 jsDelivr cached Branch-Stände bis zu einigen Stunden; für Updates ein Git-Tag/Release setzen.
