@@ -88,8 +88,14 @@ function attachNow(url, type, gen) {
 
 // HLS where Init7 offers it (fastest start), otherwise multicast through the relay service.
 // A non-default audio track always comes from the relay as the stream's only audio track.
+// Channels the user switched to multicast in the menu (some HLS streams freeze on the TV, e.g. Kanal 9).
+// Kanal 9's HLS freezes on the Q70R (2026-11-29), so it starts on multicast unless changed in the menu.
+const DEFAULT_MULTICAST = ['233.50.230.43:5000'];
+const forcedMulticast = (c) => settings.get('multicast', DEFAULT_MULTICAST).indexOf(c.id) >= 0;
+
 function load() {
-  const ch = channel;
+  const chan = channel;
+  const ch = forcedMulticast(chan) ? Object.assign({}, chan, { hls: null }) : chan;
   const want = pendingAudio !== null ? pendingAudio : 0;
   const filtered = want > 0 && hlsFilter(ch);
   const pid = !filtered && want > 0 && trackInfo && trackInfo[want] ? trackInfo[want].pid : null;
@@ -106,13 +112,13 @@ function load() {
   attach(null);
   relay.ready().then(
     () => {
-      if (channel !== ch) return;
+      if (channel !== chan) return;
       if (nativeHls) attach(relay.m3u8Url(ch.hls), 'application/vnd.apple.mpegurl');
       else attach(viaHls ? relay.hlsUrl(ch.hls, want) : relay.url(streamId(ch), pid), 'video/mp2t');
     },
     (e) => {
       console.warn('[init7tv] ' + e.message);
-      if (channel === ch) scheduleRetry('relay unavailable');
+      if (channel === chan) scheduleRetry('relay unavailable');
     },
   );
 }
@@ -297,6 +303,16 @@ export const player = {
     if (channel) play(channel);
   },
   // Restarts the current stream by hand (menu entry), keeping the chosen audio track.
+  // Plays the current HLS channel from its multicast group instead (or back); remembered per channel.
+  canToggleSource: () => !!(channel && channel.hls),
+  usesMulticast: () => !!(channel && (!channel.hls || forcedMulticast(channel))),
+  toggleSource() {
+    if (!channel || !channel.hls) return;
+    const list = settings.get('multicast', DEFAULT_MULTICAST).filter((id) => id !== channel.id);
+    if (!forcedMulticast(channel)) list.push(channel.id);
+    settings.set('multicast', list);
+    play(channel);
+  },
   reload() {
     if (!channel) return;
     if (pendingAudio === null && audioIndex) pendingAudio = audioIndex;
@@ -329,7 +345,7 @@ function report(what) {
   const msg =
     what + ' ch=' + (channel ? channel.num + ' ' + channel.name : '-') + ' t=' + (video.currentTime || 0).toFixed(1) +
     ' buf=' + buf + ' rs=' + video.readyState + ' ns=' + video.networkState + err +
-    ' vid=' + video.videoWidth + 'x' + video.videoHeight + ' box=' + video.clientWidth + 'x' + video.clientHeight +
+    ' dec=' + video.webkitDecodedFrameCount + '/' + video.webkitDroppedFrameCount + ' vid=' + video.videoWidth + 'x' + video.videoHeight + ' box=' + video.clientWidth + 'x' + video.clientHeight +
     ' win=' + window.innerWidth + 'x' + window.innerHeight + '@' + window.devicePixelRatio +
     ' src=' + String(video.currentSrc || '').slice(0, 80);
   fetch(RELAY_BASE + '/clientlog?m=' + encodeURIComponent(msg)).catch(() => {});
@@ -338,8 +354,8 @@ function report(what) {
   (ev) => video.addEventListener(ev, () => report(ev), true),
 );
 setInterval(() => {
-  if (channel && !document.hidden && video.readyState < 3) report('tick');
-}, 10000);
+  if (channel && !document.hidden) report('tick');
+}, 15000);
 
 // SD (576i/480i) is 16:9 anamorphic in practice; see #video.sd in app.css.
 ['loadedmetadata', 'playing', 'resize'].forEach((ev) =>

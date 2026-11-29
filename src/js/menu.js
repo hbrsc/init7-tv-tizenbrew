@@ -37,6 +37,18 @@ function mainItems() {
     },
     { html: 'Sendungsdetails', close: true, act: () => banner.show(ch, { expanded: true }) },
     { html: 'Programmführer', close: true, act: () => guide.show() },
+    ...(player.canToggleSource()
+      ? [
+          {
+            html: 'Quelle: ' + (player.usesMulticast() ? 'Multicast' : 'HLS') + ' <span class="m-sub">(wechseln)</span>',
+            close: true,
+            act() {
+              player.toggleSource();
+              actions.toast('Quelle: ' + (player.usesMulticast() ? 'Multicast' : 'HLS'));
+            },
+          },
+        ]
+      : []),
     {
       html: 'Stream neu laden',
       close: true,
