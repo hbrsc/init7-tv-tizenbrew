@@ -1,0 +1,23 @@
+{
+  "name": "init7-tv-tizenbrew",
+  "version": "0.1.0",
+  "description": "Init7 TV7 (IPTV) für Samsung Tizen TVs via TizenBrew. Inoffizielle Portierung von init7-tv-webos.",
+  "packageType": "app",
+  "appName": "TV7 (Init7)",
+  "appPath": "app/index.html",
+  "serviceFile": "service/relay.js",
+  "keys": [
+    "ChannelUp",
+    "ChannelDown",
+    "ColorF0Red",
+    "ColorF1Green",
+    "ColorF2Yellow",
+    "ColorF3Blue",
+    "Info",
+    "Guide",
+    "0", "1", "2", "3", "4", "5", "6", "7", "8", "9"
+  ],
+  "keywords": ["TizenBrew", "Init7", "TV7", "IPTV", "Tizen"],
+  "license": "MIT",
+  "files": ["app", "service", "README.md", "LICENSE"]
+}

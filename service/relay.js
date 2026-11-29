@@ -1,0 +1,762 @@
+// Multicast -> HTTP relay (a tiny udpxy) for the TV7 TizenBrew module, ported from init7-tv-webos
+// (src/service/service.js + relay-core.js, MIT).
+//
+// TizenBrew fetches this file and runs it with vm.runInContext inside its own Node.js service (`require`
+// is TizenBrew's, Node built-ins work). Old TVs ship Node v4.4.3, so this file is plain ES5: no arrow
+// functions, let/const, destructuring, Buffer.from/alloc or url.URL.
+//
+// Endpoints (all on http://127.0.0.1:8077, all with Access-Control-Allow-Origin: *):
+//   /udp/<group>:<port>[?audio=<pid>]   multicast stream as MPEG-TS over HTTP (optionally one audio track)
+//   /hls?track=<n>&url=<playlist>        Init7 HLS channel as one MPEG-TS stream with only audio track n
+//   /info/<group>:<port>                 audio tracks from the multicast PMT, as JSON
+//   /proxy?url=<https://*.init7.net/...> GET proxy for the Init7 API (their API sends no CORS headers)
+//   /stats                               counters and open feeds
+'use strict';
+
+var dgram = require('dgram');
+var http = require('http');
+var https = require('https');
+var urlLib = require('url');
+
+var PORT = 8077;
+var MAX_BACKLOG = 32 * 1024 * 1024;
+var BUFFER_MS = 6000;
+var BUFFER_BYTES = 24 * 1024 * 1024;
+var IDLE_MS = 10000;
+var HLS_START_SEGMENTS = 2;
+var HLS_POLL_MS = 1000;
+var HLS_TIMEOUT_MS = 8000;
+var HLS_MAX_FAILURES = 10;
+var HLS_RETRY_MS = 300;
+var HLS_MAX_SEGMENT = 48 * 1024 * 1024;
+var HLS_MAX_BACKLOG = 64 * 1024 * 1024;
+var HLS_SEGMENT_TTL = 3000;
+var HLS_PLAYLIST_TTL = 500;
+var PROXY_MAX = 16 * 1024 * 1024;
+
+var hlsAgent = new https.Agent({ keepAlive: true });
+var hlsCache = {}; // URL -> { waiters } while loading, then { body, finalUrl } until the TTL ends
+var stats = { started: Date.now(), node: process.version, clients: 0, requests: 0, packets: 0, bytes: 0, dropped: 0, lastError: null };
+var feeds = {}; // '<group>:<port>' -> feed
+
+// ---------------------------------------------------------------- Buffer helpers (Node 4 safe)
+
+function allocFilled(size, fill) {
+  var b = Buffer.alloc ? Buffer.alloc(size) : new Buffer(size);
+  b.fill(fill);
+  return b;
+}
+function bufferFrom(arr) {
+  return Buffer.from && Buffer.from !== Uint8Array.from ? Buffer.from(arr) : new Buffer(arr);
+}
+// Buffer#slice is a view, like subarray, and returns a Buffer on every Node version.
+function view(buf, start, end) {
+  return buf.slice(start, end);
+}
+function keys(obj) {
+  return Object.keys(obj);
+}
+function values(obj) {
+  return Object.keys(obj).map(function (k) {
+    return obj[k];
+  });
+}
+
+// ---------------------------------------------------------------- relay-core (pure helpers)
+
+function payload(buf) {
+  if (buf[0] === 0x47) return buf;
+  if ((buf[0] & 0xc0) === 0x80) return view(buf, 12 + (buf[0] & 0x0f) * 4);
+  return buf;
+}
+
+function parseUdpPath(url, prefix) {
+  var m = new RegExp('^/' + (prefix || 'udp') + '/(\\d{1,3}(?:\\.\\d{1,3}){3}):(\\d{1,5})(?:[/?]|$)').exec(url || '');
+  if (!m) return null;
+  var octets = m[1].split('.').map(Number);
+  if (octets[0] < 224 || octets[0] > 239 || octets.some(function (o) { return o > 255; })) return null;
+  var port = Number(m[2]);
+  return port > 0 && port < 65536 ? { group: m[1], port: port } : null;
+}
+
+function allowedInit7Url(url, allowHttp) {
+  var m = (allowHttp ? /^https?:\/\/([a-z0-9.-]+)(?::(?:443|80))?(?:[/?#]|$)/i : /^https:\/\/([a-z0-9.-]+)(?::443)?(?:[/?#]|$)/i).exec(url || '');
+  return !!m && /(^|\.)init7\.net$/i.test(m[1]);
+}
+
+function queryParams(reqUrl) {
+  var q = reqUrl.indexOf('?');
+  var params = {};
+  if (q < 0) return params;
+  reqUrl.slice(q + 1).split('&').forEach(function (part) {
+    var eq = part.indexOf('=');
+    if (eq > 0) params[part.slice(0, eq)] = part.slice(eq + 1);
+  });
+  return params;
+}
+
+function parseHlsPath(reqUrl) {
+  if (!/^\/hls\?/.test(reqUrl || '')) return null;
+  var params = queryParams(reqUrl);
+  var url;
+  try {
+    url = decodeURIComponent(params.url || '');
+  } catch (e) {
+    return null;
+  }
+  var track = params.track === undefined ? '0' : params.track;
+  if (!allowedInit7Url(url) || !/^\d{1,2}$/.test(track)) return null;
+  return { url: url, track: Number(track) };
+}
+
+function parsePlaylist(text, baseUrl) {
+  var out = [];
+  String(text).split('\n').forEach(function (raw) {
+    var line = raw.trim();
+    if (!line || line[0] === '#') return;
+    var url = urlLib.resolve(baseUrl, line);
+    if (allowedInit7Url(url)) out.push(url);
+  });
+  return out;
+}
+
+// `seen` is an object used as a set.
+function newSegments(urls, seen, startCount) {
+  if (!keys(seen).length) {
+    urls.slice(0, Math.max(0, urls.length - startCount)).forEach(function (u) {
+      seen[u] = true;
+    });
+  }
+  var todo = urls.filter(function (u) {
+    return !seen[u];
+  });
+  keys(seen).forEach(function (u) {
+    if (urls.indexOf(u) < 0) delete seen[u];
+  });
+  todo.forEach(function (u) {
+    seen[u] = true;
+  });
+  return todo;
+}
+
+var AUDIO_STREAM_TYPES = { 0x03: 'MP2', 0x04: 'MP2', 0x0f: 'AAC', 0x11: 'AAC', 0x81: 'AC-3', 0x87: 'E-AC-3' };
+var AC3_CHANNELS = ['mono', 'dual mono', 'stereo', 'stereo', '5.1', '5.1', null, null];
+var AC3_SERVICE = [null, 'music-effects', 'description', 'clear', null, null, null, null];
+var ISO639_AUDIO_TYPE = [null, null, 'clear', 'description'];
+var SUPPLEMENTARY_EDITORIAL = [null, 'description', 'clear', 'spoken-subtitles'];
+
+function packetPayload(ts, i) {
+  var p = i + 4;
+  if (ts[i + 3] & 0x20) p += 1 + ts[p];
+  return p < i + 188 ? view(ts, p, i + 188) : null;
+}
+
+function readSection(ts, start, pid) {
+  var first = packetPayload(ts, start);
+  if (!first) return null;
+  var sec = view(first, 1 + first[0]);
+  if (sec.length < 3) return null;
+  var need = 3 + (((sec[1] & 0x0f) << 8) | sec[2]);
+  for (var i = start + 188; sec.length < need && i + 188 <= ts.length; i += 188) {
+    var pidHere = ((ts[i + 1] & 0x1f) << 8) | ts[i + 2];
+    if (ts[i] !== 0x47 || pidHere !== pid || ts[i + 1] & 0x40) continue;
+    var more = packetPayload(ts, i);
+    if (more) sec = Buffer.concat([sec, more]);
+  }
+  return sec.length >= need ? view(sec, 0, need) : null;
+}
+
+function pmtPidFromPat(pat) {
+  if (!pat || pat[0] !== 0x00) return -1;
+  for (var q = 8; q + 4 <= pat.length - 4; q += 4) {
+    if (((pat[q] << 8) | pat[q + 1]) !== 0) return ((pat[q + 2] & 0x1f) << 8) | pat[q + 3];
+  }
+  return -1;
+}
+
+function parsePmt(ts) {
+  var pmtPid = -1;
+  for (var i = 0; i + 188 <= ts.length; i += 188) {
+    if (ts[i] !== 0x47 || !(ts[i + 1] & 0x40)) continue;
+    var pid = ((ts[i + 1] & 0x1f) << 8) | ts[i + 2];
+    if (pid === 0 && pmtPid < 0) {
+      pmtPid = pmtPidFromPat(readSection(ts, i, 0));
+    } else if (pid === pmtPid) {
+      var pmt = readSection(ts, i, pid);
+      if (pmt && pmt[0] === 0x02) return audioStreams(pmt);
+    }
+  }
+  return null;
+}
+
+function audioStreams(pmt) {
+  var end = pmt.length - 4;
+  var out = [];
+  for (var q = 12 + (((pmt[10] & 0x0f) << 8) | pmt[11]); q + 5 <= end; ) {
+    var type = pmt[q];
+    var esEnd = q + 5 + (((pmt[q + 3] & 0x0f) << 8) | pmt[q + 4]);
+    var s = { pid: ((pmt[q + 1] & 0x1f) << 8) | pmt[q + 2], codec: AUDIO_STREAM_TYPES[type] || null, lang: '', purpose: null, channels: null };
+    for (var d = q + 5; d + 2 <= esEnd; d += 2 + pmt[d + 1]) {
+      var tag = pmt[d];
+      var b = view(pmt, d + 2, d + 2 + pmt[d + 1]);
+      if (tag === 0x0a && b.length >= 4) {
+        s.lang = b.toString('latin1', 0, 3);
+        s.purpose = s.purpose || ISO639_AUDIO_TYPE[b[3]] || null;
+      } else if ((tag === 0x6a || tag === 0x7a) && b.length >= 2 && b[0] & 0x80) {
+        s.codec = tag === 0x6a ? 'AC-3' : 'E-AC-3';
+        s.channels = AC3_CHANNELS[b[1] & 0x07];
+        s.purpose = s.purpose || AC3_SERVICE[(b[1] >> 3) & 0x07];
+      } else if (tag === 0x6a || tag === 0x7a) {
+        s.codec = tag === 0x6a ? 'AC-3' : 'E-AC-3';
+      } else if (tag === 0x7c) {
+        s.codec = 'AAC';
+      } else if (tag === 0x7f && b[0] === 0x06 && b.length >= 2) {
+        s.purpose = SUPPLEMENTARY_EDITORIAL[(b[1] >> 2) & 0x1f] || s.purpose;
+        if (b[1] & 0x01 && b.length >= 5) s.lang = b.toString('latin1', 2, 5);
+      }
+    }
+    if (s.codec) out.push(s);
+    q = esEnd;
+  }
+  return out;
+}
+
+function crc32(buf) {
+  var crc = 0xffffffff;
+  for (var i = 0; i < buf.length; i++) {
+    crc ^= buf[i] << 24;
+    for (var k = 0; k < 8; k++) crc = crc & 0x80000000 ? (crc << 1) ^ 0x04c11db7 : crc << 1;
+  }
+  return crc >>> 0;
+}
+
+function rewritePmt(pmt, keepPid) {
+  var audio = audioStreams(pmt).map(function (s) {
+    return s.pid;
+  });
+  if (audio.indexOf(keepPid) < 0) return null;
+  var drop = {};
+  audio.forEach(function (pid) {
+    if (pid !== keepPid) drop[pid] = true;
+  });
+  var end = pmt.length - 4;
+  var start = 12 + (((pmt[10] & 0x0f) << 8) | pmt[11]);
+  var parts = [view(pmt, 0, start)];
+  for (var q = start; q + 5 <= end; ) {
+    var esEnd = q + 5 + (((pmt[q + 3] & 0x0f) << 8) | pmt[q + 4]);
+    if (!drop[((pmt[q + 1] & 0x1f) << 8) | pmt[q + 2]]) parts.push(view(pmt, q, esEnd));
+    q = esEnd;
+  }
+  var body = Buffer.concat(parts);
+  var sectionLength = body.length - 3 + 4;
+  body[1] = (body[1] & 0xf0) | ((sectionLength >> 8) & 0x0f);
+  body[2] = sectionLength & 0xff;
+  var crc = crc32(body);
+  return {
+    section: Buffer.concat([body, bufferFrom([crc >>> 24, (crc >>> 16) & 0xff, (crc >>> 8) & 0xff, crc & 0xff])]),
+    drop: drop,
+  };
+}
+
+function psiPacket(header, section) {
+  if (section.length > 183) return null;
+  var p = allocFilled(188, 0xff);
+  header.copy(p, 0, 0, 4);
+  p[1] |= 0x40;
+  p[3] = (p[3] & 0xcf) | 0x10;
+  p[4] = 0;
+  section.copy(p, 5);
+  return p;
+}
+
+function createAudioFilter(keepPid) {
+  var pmtPid = -1;
+  var drop = null;
+  var skipContinuation = false;
+  return function (chunk) {
+    var out = [];
+    for (var i = 0; i + 188 <= chunk.length; i += 188) {
+      if (chunk[i] !== 0x47) continue;
+      var pid = ((chunk[i + 1] & 0x1f) << 8) | chunk[i + 2];
+      var pusi = (chunk[i + 1] & 0x40) !== 0;
+      if (pid === 0 && pusi && pmtPid < 0) pmtPid = pmtPidFromPat(readSection(chunk, i, 0));
+      if (pid === pmtPid && pmtPid >= 0) {
+        if (!pusi) {
+          if (!skipContinuation) out.push(view(chunk, i, i + 188));
+          continue;
+        }
+        var sec = readSection(chunk, i, pid);
+        var rewritten = sec && sec[0] === 0x02 ? rewritePmt(sec, keepPid) : null;
+        var packet = rewritten && psiPacket(view(chunk, i, i + 4), rewritten.section);
+        skipContinuation = !!packet;
+        if (packet) {
+          drop = rewritten.drop;
+          out.push(packet);
+        } else {
+          out.push(view(chunk, i, i + 188));
+        }
+        continue;
+      }
+      if (drop && drop[pid]) continue;
+      out.push(view(chunk, i, i + 188));
+    }
+    return out.length === 1 ? out[0] : Buffer.concat(out);
+  };
+}
+
+function backlog(res) {
+  if (typeof res.writableLength === 'number') return res.writableLength;
+  return (res.socket && res.socket.bufferSize) || 0;
+}
+
+function createStreamBuffer(maxMs, maxBytes) {
+  var chunks = [];
+  var start = 0;
+  var bytes = 0;
+  return {
+    push: function (data, now) {
+      chunks.push({ t: now, data: data });
+      bytes += data.length;
+      while (start < chunks.length - 1 && (now - chunks[start].t > maxMs || bytes > maxBytes)) {
+        bytes -= chunks[start].data.length;
+        start++;
+      }
+      if (start > 1024) {
+        chunks = chunks.slice(start);
+        start = 0;
+      }
+    },
+    chunks: function () {
+      return chunks.slice(start).map(function (c) {
+        return c.data;
+      });
+    },
+    bytes: function () {
+      return bytes;
+    },
+    ms: function () {
+      return chunks.length > start ? chunks[chunks.length - 1].t - chunks[start].t : 0;
+    },
+  };
+}
+
+// ---------------------------------------------------------------- multicast feeds
+
+var CORS = { 'Access-Control-Allow-Origin': '*' };
+function headers(extra) {
+  var h = { 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-cache' };
+  keys(extra || {}).forEach(function (k) {
+    h[k] = extra[k];
+  });
+  return h;
+}
+function sendJson(res, status, obj) {
+  res.writeHead(status, headers({ 'Content-Type': 'application/json' }));
+  res.end(JSON.stringify(obj));
+}
+
+// Joins a multicast group. Binding to the group address keeps other groups on the same port out of the
+// socket. GUESS: whether Tizen lets a web-app service join multicast at all is untested.
+function joinGroup(sock, group, port, onError) {
+  sock.bind({ port: port, address: group, exclusive: false }, function () {
+    try {
+      sock.addMembership(group);
+    } catch (e) {
+      onError(e);
+    }
+  });
+}
+
+function openFeed(group, port) {
+  var key = group + ':' + port;
+  var feed = feeds[key];
+  if (feed) {
+    clearTimeout(feed.idle);
+    feed.idle = null;
+    return feed;
+  }
+  values(feeds).forEach(function (other) {
+    if (!other.clients.length) closeFeed(other);
+  });
+  var sock = dgram.createSocket({ type: 'udp4', reuseAddr: true });
+  feed = { key: key, group: group, sock: sock, buffer: createStreamBuffer(BUFFER_MS, BUFFER_BYTES), clients: [], idle: null };
+  feeds[key] = feed;
+  sock.on('message', function (buf) {
+    stats.packets++;
+    stats.bytes += buf.length;
+    var data = payload(buf);
+    feed.buffer.push(data, Date.now());
+    feed.clients.slice().forEach(function (client) {
+      client.send(data);
+    });
+  });
+  sock.on('error', function (e) {
+    stats.lastError = String(e);
+    closeFeed(feed, 'error');
+  });
+  joinGroup(sock, group, port, function (e) {
+    stats.lastError = 'addMembership: ' + e;
+    closeFeed(feed, 'join failed');
+  });
+  return feed;
+}
+
+function closeFeed(feed, reason) {
+  if (feeds[feed.key] !== feed) return;
+  delete feeds[feed.key];
+  clearTimeout(feed.idle);
+  try {
+    feed.sock.dropMembership(feed.group);
+  } catch (e) {
+    // never joined
+  }
+  try {
+    feed.sock.close();
+  } catch (e) {
+    // already closed
+  }
+  feed.clients.slice().forEach(function (client) {
+    client.end(reason);
+  });
+}
+
+function leaveFeed(feed, client) {
+  var i = feed.clients.indexOf(client);
+  if (i >= 0) feed.clients.splice(i, 1);
+  if (feed.clients.length || feeds[feed.key] !== feed) return;
+  var switched = values(feeds).some(function (f) {
+    return f !== feed && f.clients.length;
+  });
+  if (switched) closeFeed(feed);
+  else
+    feed.idle = setTimeout(function () {
+      closeFeed(feed);
+    }, IDLE_MS);
+}
+
+function serveUdp(target, req, res) {
+  var group = target.group;
+  var audio = /[?&]audio=(\d{1,4})(?:&|$)/.exec(req.url);
+  var filter = audio ? createAudioFilter(Number(audio[1])) : null;
+  var feed = openFeed(group, target.port);
+  var closed = false;
+  var client;
+  function close() {
+    if (closed) return;
+    closed = true;
+    stats.clients--;
+    leaveFeed(feed, client);
+  }
+  client = {
+    send: function (chunk) {
+      if (backlog(res) > MAX_BACKLOG) {
+        stats.dropped++;
+        stats.lastError = 'client too slow, dropped ' + group;
+        close();
+        res.destroy();
+        return;
+      }
+      var data = filter ? filter(chunk) : chunk;
+      if (data.length) res.write(data);
+    },
+    end: function () {
+      close();
+      res.end();
+    },
+  };
+  stats.clients++;
+  res.writeHead(200, headers({ 'Content-Type': 'video/mp2t', Connection: 'close' }));
+  var recent = feed.buffer.chunks();
+  if (recent.length) res.write(Buffer.concat(filter ? recent.map(filter) : recent));
+  feed.clients.push(client);
+  req.on('close', close);
+}
+
+// ---------------------------------------------------------------- HTTPS fetch (HLS + API proxy)
+
+function fetchBuffer(url, maxBytes, cb, redirects, allowHttp) {
+  var done = false;
+  function finish(err, body, info) {
+    if (done) return;
+    done = true;
+    cb(err, body, url, info);
+  }
+  if (!allowedInit7Url(url, allowHttp)) return finish(new Error('host not allowed'));
+  var opts = urlLib.parse(url);
+  var lib = opts.protocol === 'http:' ? http : https;
+  if (lib === https) opts.agent = hlsAgent;
+  var req = lib.get(opts, function (r) {
+    var left = redirects === undefined ? 3 : redirects;
+    if (r.statusCode >= 300 && r.statusCode < 400 && r.headers.location && left > 0) {
+      r.resume();
+      done = true;
+      fetchBuffer(urlLib.resolve(url, r.headers.location), maxBytes, cb, left - 1, allowHttp);
+      return;
+    }
+    if (r.statusCode !== 200) {
+      r.resume();
+      finish(new Error('HTTP ' + r.statusCode), null, { status: r.statusCode });
+      return;
+    }
+    var parts = [];
+    var size = 0;
+    r.on('data', function (d) {
+      size += d.length;
+      if (size > maxBytes) {
+        finish(new Error('response too large'));
+        req.abort();
+      } else parts.push(d);
+    });
+    r.on('end', function () {
+      finish(null, Buffer.concat(parts), { status: 200, type: r.headers['content-type'] });
+    });
+    r.on('error', finish);
+  });
+  req.setTimeout(HLS_TIMEOUT_MS, function () {
+    finish(new Error('timeout'));
+    req.abort();
+  });
+  req.on('error', finish);
+}
+
+function fetchShared(url, maxBytes, ttl, cb) {
+  var entry = hlsCache[url];
+  if (entry) {
+    if (entry.waiters) entry.waiters.push(cb);
+    else cb(null, entry.body, entry.finalUrl);
+    return;
+  }
+  entry = { waiters: [cb] };
+  hlsCache[url] = entry;
+  fetchBuffer(url, maxBytes, function (err, body, finalUrl) {
+    var waiters = entry.waiters;
+    entry.waiters = null;
+    entry.body = body;
+    entry.finalUrl = finalUrl;
+    if (err) delete hlsCache[url];
+    else
+      setTimeout(function () {
+        if (hlsCache[url] === entry) delete hlsCache[url];
+      }, ttl);
+    waiters.forEach(function (w) {
+      w(err, body, finalUrl);
+    });
+  });
+}
+
+// GET /proxy?url=...: the Init7 API for the page, which TizenBrew serves from http://127.0.0.1:8081 and
+// which Init7's CORS-less API would otherwise refuse. Only *.init7.net, GET only.
+function serveProxy(req, res) {
+  var url;
+  try {
+    url = decodeURIComponent(queryParams(req.url).url || '');
+  } catch (e) {
+    url = '';
+  }
+  if (!allowedInit7Url(url, true)) return sendJson(res, 403, { error: 'host not allowed' });
+  fetchBuffer(
+    url,
+    PROXY_MAX,
+    function (err, body, finalUrl, info) {
+      if (err) return sendJson(res, (info && info.status) || 502, { error: String(err.message || err) });
+      res.writeHead(200, headers({ 'Content-Type': (info && info.type) || 'application/octet-stream' }));
+      res.end(body);
+    },
+    3,
+    true
+  );
+}
+
+function serveHls(target, req, res) {
+  var seen = {};
+  var open = true;
+  var started = false;
+  var filter = null;
+  var failures = 0;
+  var timer = null;
+  function stop() {
+    if (!open) return;
+    open = false;
+    clearTimeout(timer);
+    stats.clients--;
+  }
+  function fail(text) {
+    stats.lastError = 'hls: ' + text;
+    if (!started) res.writeHead(502, CORS);
+    stop();
+    res.end();
+  }
+  function failed(err) {
+    stats.lastError = 'hls: ' + err.message;
+    if (++failures >= HLS_MAX_FAILURES) fail(err.message);
+    return open;
+  }
+  function send(segment) {
+    if (!started) {
+      if (target.track > 0) {
+        var audio = parsePmt(segment);
+        if (!audio || !audio[target.track]) return fail('audio track ' + target.track + ' not found');
+        filter = createAudioFilter(audio[target.track].pid);
+      }
+      started = true;
+      res.writeHead(200, headers({ 'Content-Type': 'video/mp2t', Connection: 'close' }));
+    }
+    if (backlog(res) > HLS_MAX_BACKLOG) {
+      stats.dropped++;
+      stats.lastError = 'client too slow, dropped hls';
+      stop();
+      res.destroy();
+      return;
+    }
+    res.write(filter ? filter(segment) : segment);
+  }
+  function next(todo, retry) {
+    if (!open) return;
+    if (!todo.length) {
+      timer = setTimeout(poll, HLS_POLL_MS);
+      return;
+    }
+    fetchShared(todo[0], HLS_MAX_SEGMENT, HLS_SEGMENT_TTL, function (err, segment) {
+      if (!open) return;
+      if (err) {
+        if (!failed(err)) return;
+        if (!retry) {
+          timer = setTimeout(function () {
+            next(todo, true);
+          }, HLS_RETRY_MS);
+          return;
+        }
+      } else {
+        failures = 0;
+        send(segment);
+      }
+      next(todo.slice(1));
+    });
+  }
+  function poll() {
+    fetchShared(target.url, 1024 * 1024, HLS_PLAYLIST_TTL, function (err, body, finalUrl) {
+      if (!open) return;
+      if (err) {
+        if (failed(err)) timer = setTimeout(poll, HLS_POLL_MS);
+        return;
+      }
+      var urls = parsePlaylist(body.toString('utf8'), finalUrl);
+      if (!urls.length && !failed(new Error('empty playlist'))) return;
+      next(newSegments(urls, seen, HLS_START_SEGMENTS));
+    });
+  }
+  stats.clients++;
+  req.on('close', stop);
+  poll();
+}
+
+function describe(target, res) {
+  var group = target.group;
+  var feed = feeds[group + ':' + target.port];
+  var known = feed && feed.buffer.bytes() ? parsePmt(Buffer.concat(feed.buffer.chunks().slice(0, 800))) : null;
+  if (known) return sendJson(res, 200, { audio: known });
+  var sock = dgram.createSocket({ type: 'udp4', reuseAddr: true });
+  var chunks = [];
+  var size = 0;
+  var done = false;
+  var timer;
+  function finish(result) {
+    if (done) return;
+    done = true;
+    clearTimeout(timer);
+    try {
+      sock.dropMembership(group);
+    } catch (e) {
+      // never joined
+    }
+    try {
+      sock.close();
+    } catch (e) {
+      // already closed
+    }
+    sendJson(res, 200, result);
+  }
+  timer = setTimeout(function () {
+    finish({ audio: null, error: 'timeout' });
+  }, 4000);
+  sock.on('message', function (buf) {
+    chunks.push(payload(buf));
+    size += buf.length;
+    if (chunks.length % 20 !== 0) return;
+    var audio = parsePmt(Buffer.concat(chunks));
+    if (audio) finish({ audio: audio });
+    else if (size > 4e6) finish({ audio: null, error: 'no PMT found' });
+  });
+  sock.on('error', function (e) {
+    finish({ audio: null, error: String(e) });
+  });
+  joinGroup(sock, group, target.port, function (e) {
+    finish({ audio: null, error: 'addMembership: ' + e });
+  });
+}
+
+// ---------------------------------------------------------------- HTTP server
+
+function handle(req, res) {
+  stats.requests++;
+  try {
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204, headers({ 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': 'GET' }));
+      return res.end();
+    }
+    if (req.url === '/stats' || req.url.indexOf('/stats?') === 0) {
+      var open = values(feeds).map(function (f) {
+        return { channel: f.key, clients: f.clients.length, idle: !!f.idle, bufferedMs: f.buffer.ms(), bufferedBytes: f.buffer.bytes() };
+      });
+      var out = { now: Date.now(), feeds: open };
+      keys(stats).forEach(function (k) {
+        out[k] = stats[k];
+      });
+      return sendJson(res, 200, out);
+    }
+    if (req.url.indexOf('/proxy?') === 0) return serveProxy(req, res);
+    var info = parseUdpPath(req.url, 'info');
+    if (info) return describe(info, res);
+    var hls = parseHlsPath(req.url);
+    if (hls) return serveHls(hls, req, res);
+    var udp = parseUdpPath(req.url);
+    if (udp) return serveUdp(udp, req, res);
+    res.writeHead(404, CORS);
+    res.end();
+  } catch (e) {
+    stats.lastError = 'handler: ' + (e && e.stack ? e.stack : e);
+    try {
+      res.writeHead(500, CORS);
+      res.end();
+    } catch (e2) {
+      // headers already sent
+    }
+  }
+}
+
+var server = http.createServer(handle);
+server.on('error', function (e) {
+  // EADDRINUSE: a relay from an earlier launch of the module is still running in TizenBrew's service
+  // and keeps serving; nothing to do.
+  stats.lastError = String(e);
+  if (typeof console !== 'undefined') console.log('[init7tv relay] ' + e);
+});
+server.listen(PORT, '127.0.0.1', function () {
+  if (typeof console !== 'undefined') console.log('[init7tv relay] listening on 127.0.0.1:' + PORT + ' (node ' + process.version + ')');
+});
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = {
+    payload: payload,
+    parseUdpPath: parseUdpPath,
+    parseHlsPath: parseHlsPath,
+    parsePlaylist: parsePlaylist,
+    newSegments: newSegments,
+    parsePmt: parsePmt,
+    crc32: crc32,
+    rewritePmt: rewritePmt,
+    createAudioFilter: createAudioFilter,
+    createStreamBuffer: createStreamBuffer,
+    server: server,
+  };
+}
